@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\{BelongsTo, BelongsToMany, HasMany};
+use PhpMqtt\Client\Facades\MQTT;
 
 class Device extends Model
 {
@@ -64,5 +65,35 @@ class Device extends Model
 		}
 
 		return $states;
+	}
+
+	/**
+	 * Save state fields and push them to the board over MQTT
+	 *
+	 * The board receives {"state": {...}} on "<channel>/<internal_id>" and applies it
+	 * to this device. Passive devices are never commanded, so they are left as they are.
+	 *
+	 * @param array<string, mixed> $state e.g. ['brightness' => 20]
+	 * @return void
+	 */
+	public function push_state(array $state): void
+	{
+		$state = collect($state)->mapWithKeys(fn($value, $field) => [$field => Ability::convert_type($field, $value)]);
+
+		foreach ($state as $field => $value) {
+			$this->states()->updateOrCreate(
+				['field'	=> $field],
+				['value'	=> $value],
+			);
+		}
+
+		$channel = $this->board->channel;
+
+		//* No channel until the board has announced itself with /iam
+		if (!$channel) {
+			return;
+		}
+
+		MQTT::publish("{$channel->channel}/{$this->internal_id}", json_encode(['state' => $state->all()]));
 	}
 }
