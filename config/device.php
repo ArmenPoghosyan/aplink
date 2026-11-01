@@ -52,7 +52,10 @@ return [
 
 			'providers'	=> [
 				Consts::PROVIDER_GOOGLE	=> [
-					'trait'	=> 'action.devices.traits.ColorSetting'
+					'trait'			=> 'action.devices.traits.ColorSetting',
+					'attributes'	=> [
+						'colorModel'	=> 'rgb',
+					],
 				]
 			]
 		]

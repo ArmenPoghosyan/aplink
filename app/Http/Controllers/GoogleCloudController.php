@@ -50,7 +50,7 @@ class GoogleCloudController extends Controller
 	 */
 	public function response(array $data = []): JsonResponse
 	{
-		return success([
+		return new JsonResponse([
 			'requestId'	=> $this->request_id,
 			'payload'	=> $data,
 		]);
@@ -73,14 +73,20 @@ class GoogleCloudController extends Controller
 				$board	= $device->board;
 				$room	= $board->room ?? null;
 
-				$traits = $device->abilities->pluck('id')->map(function ($ability_id) {
-					return config("device.abilities.{$ability_id}.providers.{$this->provider}.trait");
-				});
+				$config = $device->abilities->pluck('id')->reduce(function ($carry, $ability_id) {
+					$config = config("device.abilities.{$ability_id}.providers.{$this->provider}");
+
+					$carry['traits'][] = $config['trait'] ?? null;
+					$carry['attributes'] = array_merge($carry['attributes'], $config['attributes'] ?? []);
+
+					return $carry;
+				}, ['traits' => [], 'attributes' => []]);
 
 				return [
 					'id'							=> $device->uuid,
 					'type'							=> config("device.types.{$device->type}.{$this->provider}.name"),
-					'traits'						=> $traits,
+					'traits'						=> $config['traits'],
+					'attributes'					=> (object) $config['attributes'],
 					'willReportState'				=> false,
 					'notificationSupportedByAgent'	=> false,
 					'roomHint'						=> $room?->name,
@@ -101,7 +107,7 @@ class GoogleCloudController extends Controller
 
 		//
 		return $this->response([
-			'agentUserId'	=> $user->id,
+			'agentUserId'	=> (string) $user->id,
 			"devices"		=> $devices,
 		]);
 	}
