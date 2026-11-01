@@ -13,17 +13,9 @@ use Illuminate\Http\Request;
  * @param bool $with_all
  * @return null|User
  */
-function auth_user($with_all = false): ?User
+function auth_user(): ?User
 {
-	if ($user = \Illuminate\Support\Facades\Auth::user()) {
-		if ($with_all) {
-			$user = User::with_all()->find($user->id);
-		}
-
-		return $user;
-	}
-
-	return null;
+	return \Illuminate\Support\Facades\Auth::user() ?? null;
 }
 
 /**

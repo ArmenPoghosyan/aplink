@@ -15,10 +15,6 @@ Route::get('/', function () {
 	]);
 });
 
-Route::get('/cloud/google', function () {
-	return response()->json('Hello, Google Cloud!');
-});
-
 Route::get('/dashboard', function () {
 	return Inertia::render('Dashboard');
 })->middleware(['auth', 'verified'])->name('dashboard');

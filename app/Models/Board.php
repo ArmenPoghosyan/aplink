@@ -3,11 +3,14 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\{HasMany, HasOne};
+use Illuminate\Database\Eloquent\Relations\{BelongsTo, HasMany, HasOne};
 
 class Board extends Model
 {
 	protected $fillable = [
+		'user_id',
+		'home_id',
+		'room_id',
 		'uuid',
 		'fingerprint',
 		'mac_address',
@@ -28,6 +31,24 @@ class Board extends Model
 	public function channel()
 	{
 		return $this->hasOne(BoardChannel::class);
+	}
+
+	/** @return BelongsTo */
+	public function user()
+	{
+		return $this->belongsTo(User::class);
+	}
+
+	/** @return BelongsTo */
+	public function home()
+	{
+		return $this->belongsTo(Home::class);
+	}
+
+	/** @return BelongsTo */
+	public function room()
+	{
+		return $this->belongsTo(Room::class);
 	}
 
 	/**

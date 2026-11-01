@@ -9,10 +9,6 @@ class Ability extends Model
 	public $timestamps	= false;
 	protected $fillable	= ['field'];
 
-	const ON_OFF		= 1;
-	const BRIGHTNESS	= 2;
-	const COLOR			= 3;
-
 	/**
 	 * Get Ability ID by the field name
 	 *
@@ -21,7 +17,7 @@ class Ability extends Model
 	 */
 	public static function get_ability_id(string $field)
 	{
-		$fields = array_map(fn($ability) => $ability['field'], config('abilities', []));
+		$fields = array_map(fn($ability) => $ability['field'], config('device.abilities', []));
 		return array_search($field, $fields, true);
 	}
 
@@ -33,7 +29,7 @@ class Ability extends Model
 	 */
 	public static function get_ability_field(int $id)
 	{
-		return config("abilities.{$id}.field");
+		return config("device.abilities.{$id}.field");
 	}
 
 	/**
@@ -46,7 +42,7 @@ class Ability extends Model
 	public static function convert_type(string|int $field, mixed $value)
 	{
 		$ability_id	= is_string($field) ? self::get_ability_id($field) : $field;
-		$config		= config("abilities.{$ability_id}", null);
+		$config		= config("device.abilities.{$ability_id}", null);
 
 		if (!$config) return $value;
 

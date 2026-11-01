@@ -3,31 +3,51 @@
 namespace App\Models;
 
 use Illuminate\Contracts\Auth\MustVerifyEmail;
-use Database\Factories\UserFactory;
-use Illuminate\Database\Eloquent\Attributes\Fillable;
-use Illuminate\Database\Eloquent\Attributes\Hidden;
-use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\{BelongsToMany, HasMany, HasManyThrough};
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Passport\HasApiTokens;
 
-#[Fillable(['name', 'email', 'password'])]
-#[Hidden(['password', 'remember_token'])]
+// #[Fillable(['name', 'email', 'password'])]
+// #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable implements MustVerifyEmail
 {
-    /** @use HasFactory<UserFactory> */
-    use HasApiTokens, HasFactory, Notifiable;
+	use HasApiTokens, Notifiable;
 
-    /**
-     * Get the attributes that should be cast.
-     *
-     * @return array<string, string>
-     */
-    protected function casts(): array
-    {
-        return [
-            'email_verified_at' => 'datetime',
-            'password' => 'hashed',
-        ];
-    }
+	protected $fillable	= ['name', 'email', 'password'];
+	protected $hidden	= ['password', 'remember_token'];
+	protected $casts	= ['email_verified_at' => 'datetime', 'password' => 'hashed',];
+
+	/** @return BelongsToMany */
+	public function homes()
+	{
+		return $this->belongsToMany(Home::class, 'home_users')
+			->using(HomeUser::class)
+			->withPivot('is_owner')
+			->withTimestamps();
+	}
+
+	/** @return BelongsToMany */
+	public function owned_homes()
+	{
+		return $this->homes()->withPivotValue('is_owner', true);
+	}
+
+	/** @return BelongsToMany */
+	public function guest_homes()
+	{
+		return $this->homes()->withPivotValue('is_owner', false);
+	}
+
+	/** @return HasMany */
+	public function boards()
+	{
+		return $this->hasMany(Board::class);
+	}
+
+	/** @return HasManyThrough */
+	public function devices()
+	{
+		return $this->hasManyThrough(Device::class, Board::class);
+	}
 }
