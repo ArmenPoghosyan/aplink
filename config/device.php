@@ -31,6 +31,7 @@ return [
 			'providers'	=> [
 				Consts::PROVIDER_GOOGLE	=> [
 					'trait'	=> 'action.devices.traits.OnOff',
+					'state'	=> 'on',
 				]
 			]
 		],
@@ -41,7 +42,8 @@ return [
 
 			'providers'	=> [
 				Consts::PROVIDER_GOOGLE	=> [
-					'trait'	=> 'action.devices.traits.Brightness'
+					'trait'	=> 'action.devices.traits.Brightness',
+					'state'	=> 'brightness',
 				]
 			]
 		],
@@ -53,6 +55,7 @@ return [
 			'providers'	=> [
 				Consts::PROVIDER_GOOGLE	=> [
 					'trait'			=> 'action.devices.traits.ColorSetting',
+					'state'			=> 'color.spectrumRgb',
 					'attributes'	=> [
 						'colorModel'	=> 'rgb',
 					],

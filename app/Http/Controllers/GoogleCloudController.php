@@ -76,7 +76,12 @@ class GoogleCloudController extends Controller
 				$config = $device->abilities->pluck('id')->reduce(function ($carry, $ability_id) {
 					$config = config("device.abilities.{$ability_id}.providers.{$this->provider}");
 
-					$carry['traits'][] = $config['trait'] ?? null;
+					//* Ability isn't supported by this provider
+					if (empty($config['trait'])) {
+						return $carry;
+					}
+
+					$carry['traits'][] = $config['trait'];
 					$carry['attributes'] = array_merge($carry['attributes'], $config['attributes'] ?? []);
 
 					return $carry;
@@ -120,7 +125,35 @@ class GoogleCloudController extends Controller
 	 */
 	public function query(Request $request)
 	{
-		return success();
+		$ids = collect($request->input('inputs.0.payload.devices', []))->pluck('id')->filter();
+
+		$devices = auth_user()->devices()
+			->whereIn('devices.uuid', $ids)
+			->with('abilities', 'states')
+			->get()
+			->mapWithKeys(function (Device $device) {
+				$state	= ['online' => true, 'status' => 'SUCCESS'];
+				$values	= $device->get_states();
+
+				foreach ($device->abilities as $ability) {
+					$config = config("device.abilities.{$ability->id}");
+
+					$field	= $config['field'] ?? null;
+					$key	= $config['providers'][$this->provider]['state'] ?? null;
+
+					if ($key && $values->has($field)) {
+						data_set($state, $key, $values->get($field));
+					}
+				}
+
+				return [$device->uuid => $state];
+			})
+			//
+		;
+
+		return $this->response([
+			'devices'	=> (object) $devices->all(),
+		]);
 	}
 
 	/**

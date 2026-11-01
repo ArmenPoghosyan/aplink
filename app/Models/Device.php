@@ -52,7 +52,7 @@ class Device extends Model
 	 * Get State array
 	 *
 	 * @param bool $convert
-	 * @return array
+	 * @return \Illuminate\Support\Collection
 	 */
 	public function get_states($convert = true)
 	{
