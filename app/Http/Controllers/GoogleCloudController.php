@@ -131,23 +131,9 @@ class GoogleCloudController extends Controller
 			->whereIn('devices.uuid', $ids)
 			->with('abilities', 'states')
 			->get()
-			->mapWithKeys(function (Device $device) {
-				$state	= ['online' => true, 'status' => 'SUCCESS'];
-				$values	= $device->get_states();
-
-				foreach ($device->abilities as $ability) {
-					$config = config("device.abilities.{$ability->id}");
-
-					$field	= $config['field'] ?? null;
-					$key	= $config['providers'][$this->provider]['state'] ?? null;
-
-					if ($key && $values->has($field)) {
-						data_set($state, $key, $values->get($field));
-					}
-				}
-
-				return [$device->uuid => $state];
-			})
+			->mapWithKeys(fn(Device $device) => [
+				$device->uuid => ['status' => 'SUCCESS'] + $this->device_state($device),
+			])
 			//
 		;
 
@@ -164,6 +150,103 @@ class GoogleCloudController extends Controller
 	 */
 	public function execute(Request $request)
 	{
-		return success();
+		$commands	= collect($request->input('inputs.0.payload.commands', []));
+		$ids		= $commands->pluck('devices')->flatten(1)->pluck('id')->filter()->unique();
+
+		$devices = auth_user()->devices()
+			->whereIn('devices.uuid', $ids)
+			->with('abilities', 'states', 'board.channel')
+			->get()->keyBy('uuid')
+			//
+		;
+
+		$results = $commands->flatMap(function ($command) use ($devices) {
+			return collect($command['devices'] ?? [])->pluck('id')->filter()->map(
+				fn($id) => ['ids' => [$id]] + $this->execute_device($devices->get($id), $command['execution'] ?? [])
+			);
+		});
+
+		return $this->response([
+			'commands'	=> $results->values(),
+		]);
+	}
+
+	/**
+	 * Apply one command's executions to a device
+	 *
+	 * @param Device|null $device
+	 * @param array $executions
+	 * @return array
+	 */
+	private function execute_device(?Device $device, array $executions): array
+	{
+		if (!$device) {
+			return ['status' => 'ERROR', 'errorCode' => 'deviceNotFound'];
+		}
+
+		if ($device->is_passive) {
+			return ['status' => 'ERROR', 'errorCode' => 'functionNotSupported'];
+		}
+
+		//* Translate the provider's commands into the device's own state fields
+		$state = [];
+
+		foreach ($executions as $execution) {
+			$config = $device->abilities
+				->map(fn($ability) => config("device.abilities.{$ability->id}"))
+				->first(fn($config) => ($config['providers'][$this->provider]['command'] ?? null) === ($execution['command'] ?? null));
+
+			if (!$config) {
+				return ['status' => 'ERROR', 'errorCode' => 'functionNotSupported'];
+			}
+
+			$provider	= $config['providers'][$this->provider];
+			$value		= data_get($execution, 'params.' . ($provider['param'] ?? $provider['state']));
+
+			if ($value === null) {
+				return ['status' => 'ERROR', 'errorCode' => 'protocolError'];
+			}
+
+			$state[$config['field']] = $value;
+		}
+
+		//* No channel until the board has announced itself with /iam
+		if (!$device->board->channel) {
+			return ['status' => 'ERROR', 'errorCode' => 'deviceOffline'];
+		}
+
+		try {
+			$device->push_state($state);
+		} catch (\Throwable $th) {
+			report($th);
+			return ['status' => 'ERROR', 'errorCode' => 'transientError'];
+		}
+
+		return ['status' => 'SUCCESS', 'states' => $this->device_state($device->load('states'))];
+	}
+
+	/**
+	 * Get the device state in the provider's format
+	 *
+	 * @param Device $device
+	 * @return array
+	 */
+	private function device_state(Device $device): array
+	{
+		$state	= ['online' => true];
+		$values	= $device->get_states();
+
+		foreach ($device->abilities as $ability) {
+			$config = config("device.abilities.{$ability->id}");
+
+			$field	= $config['field'] ?? null;
+			$key	= $config['providers'][$this->provider]['state'] ?? null;
+
+			if ($key && $values->has($field)) {
+				data_set($state, $key, $values->get($field));
+			}
+		}
+
+		return $state;
 	}
 }
