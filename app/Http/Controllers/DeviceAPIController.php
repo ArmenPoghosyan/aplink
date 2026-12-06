@@ -105,6 +105,6 @@ class DeviceAPIController extends Controller
 			]);
 		}
 
-		return unauthorized();
+		return fail(['message' => 'Unknown board.'], 403);
 	}
 }

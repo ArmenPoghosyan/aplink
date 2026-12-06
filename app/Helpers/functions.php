@@ -27,17 +27,6 @@ function user_id(): ?int
 {
 	return auth_user()?->id ?? null;
 }
-
-/**
- * Throw an unauthorized exception
- *
- * @return never
- * @throws UnauthorizedException
- */
-function unauthorized()
-{
-	throw new \Illuminate\Validation\UnauthorizedException();
-}
 #endregion
 
 #region Status

@@ -28,7 +28,7 @@ class AuthenticateDevice
 		$fingerprint = $pem === '' ? false : openssl_x509_fingerprint($pem, 'sha256');
 
 		if (!$fingerprint) {
-			return abort(403);
+			return fail(['message' => 'Not certified'], 403);
 		}
 
 		$request->merge(['fingerprint' => $fingerprint]);
