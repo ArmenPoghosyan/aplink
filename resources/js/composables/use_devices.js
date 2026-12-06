@@ -3,8 +3,8 @@ import axios from 'axios';
 import { Notify } from 'quasar';
 
 // Everything a device can do comes from its abilities. Each ability names a
-// control type (toggle, slider, color) in config/device.php, and the UI only
-// ever looks at those control types — never at the device type.
+// control type (toggle, slider, color, mode) in config/device.php, and the UI
+// only ever looks at those control types — never at the device type.
 
 // Rooms take turns through the colour families, keyed by id so a room keeps its colour
 const room_tones = ['cyan', 'violet', 'rose', 'green', 'orange', 'blue', 'amber'];
@@ -27,6 +27,14 @@ export function find_control(device, abilities, type) {
 
 export function can_control(device) {
     return device.is_online && !device.is_passive;
+}
+
+// The settings a mode control can pick: those the device's board supports, or
+// all of them until it has said which
+export function mode_options(device, ability) {
+    const supported = device.modes?.[ability.field];
+
+    return (ability.options ?? []).filter((option) => !supported || supported.includes(option.value));
 }
 
 // null when the device can't be switched on and off

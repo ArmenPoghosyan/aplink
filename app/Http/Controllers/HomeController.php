@@ -156,12 +156,23 @@ class HomeController extends Controller
 	/**
 	 * Get how each ability is controlled, keyed by its state field
 	 *
-	 * @return array<string, array{type: string, min?: int, max?: int, control: array}>
+	 * A mode ability also gets its settings, in order, to pick from.
+	 *
+	 * @return array<string, array{type: string, min?: int, max?: int, control: array, options?: array}>
 	 */
 	private function abilities(): array
 	{
 		return collect(config('device.abilities', []))
-			->mapWithKeys(fn($ability) => [$ability['field'] => Arr::only($ability, ['type', 'min', 'max', 'control'])])
+			->mapWithKeys(function ($ability) {
+				$control	= Arr::only($ability, ['type', 'min', 'max', 'control']);
+				$settings	= config("modes.{$ability['field']}");
+
+				if ($settings) {
+					$control['options'] = collect($settings)->map(fn($label, $value) => compact('value', 'label'))->values()->all();
+				}
+
+				return [$ability['field'] => $control];
+			})
 			->all();
 	}
 }

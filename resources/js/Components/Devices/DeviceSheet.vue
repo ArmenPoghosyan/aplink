@@ -5,6 +5,7 @@ import { computed, reactive, ref, watch } from 'vue';
 import { useForm } from '@inertiajs/vue3';
 import { copyToClipboard, useQuasar } from 'quasar';
 import ColorSwatches from '@/Components/Devices/ColorSwatches.vue';
+import ModePicker from '@/Components/Devices/ModePicker.vue';
 import PillSlider from '@/Components/Devices/PillSlider.vue';
 import {
     can_control,
@@ -12,6 +13,7 @@ import {
     find_control,
     is_active,
     is_on,
+    mode_options,
     slider_changes,
     status_text,
     tone_style,
@@ -62,10 +64,11 @@ const controls = computed(() => device_controls(props.device, props.abilities));
 const toggle = computed(() => find_control(props.device, props.abilities, 'toggle'));
 const sliders = computed(() => controls.value.filter((ability) => ability.control.type === 'slider'));
 const color = computed(() => find_control(props.device, props.abilities, 'color'));
+const modes = computed(() => controls.value.filter((ability) => ability.control.type === 'mode'));
 
 // Abilities without a known control are shown as plain values
 const readings = computed(() =>
-    controls.value.filter((ability) => !['toggle', 'slider', 'color'].includes(ability.control.type)),
+    controls.value.filter((ability) => !['toggle', 'slider', 'color', 'mode'].includes(ability.control.type)),
 );
 
 const on = computed(() => is_on(props.device, props.abilities));
@@ -115,6 +118,11 @@ const commit_slider = (slider, value) => {
 
 const set_color = (value) => {
     set_state({ [color.value.field]: value, ...(toggle.value && !on.value ? { [toggle.value.field]: true } : {}) });
+};
+
+// Like a colour, picking a mode's setting switches the device on to show it
+const set_mode = (mode, value) => {
+    set_state({ [mode.field]: value, ...(toggle.value && !on.value ? { [toggle.value.field]: true } : {}) });
 };
 
 const format_reading = (ability) => {
@@ -302,6 +310,18 @@ const close = () => emit('update:modelValue', false);
                         :value="device.state[color.field] ?? null"
                         :disabled="!controllable"
                         @change="set_color"
+                    />
+                </div>
+
+                <div v-for="mode in modes" :key="mode.field" class="full-width" style="max-width: 380px">
+                    <div class="md-title-small text-muted text-center q-mb-md">{{ mode.control.label }}</div>
+                    <ModePicker
+                        :options="mode_options(device, mode)"
+                        :value="device.state[mode.field] ?? null"
+                        :label="mode.control.label"
+                        :icon="mode.control.icon ?? ''"
+                        :disabled="!controllable"
+                        @change="(value) => set_mode(mode, value)"
                     />
                 </div>
 

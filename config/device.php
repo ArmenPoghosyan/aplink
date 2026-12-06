@@ -119,6 +119,13 @@ return [
 			'type'		=> 'integer',
 			'field'		=> 'speed',
 
+			//* Picks one of its settings (config/modes.php)
+			'control'	=> [
+				'type'	=> 'mode',
+				'label'	=> 'Speed',
+				'icon'	=> 'sym_r_speed',
+			],
+
 			'providers'	=> [
 				Consts::PROVIDER_GOOGLE	=> [
 					'trait'		=> 'action.devices.traits.Modes',
@@ -136,6 +143,12 @@ return [
 		Consts::ABILITY_EFFECT_MODE	=> [
 			'type'		=> 'integer',
 			'field'		=> 'effect',
+
+			'control'	=> [
+				'type'	=> 'mode',
+				'label'	=> 'Effect',
+				'icon'	=> 'sym_r_auto_awesome',
+			],
 
 			'providers'	=> [
 				Consts::PROVIDER_GOOGLE	=> [

@@ -35,6 +35,8 @@ class DeviceResource extends JsonResource
 			//* No channel until the board has announced itself with /iam
 			'is_online'		=> $this->board->channel !== null,
 			'abilities'		=> $abilities,
+			//* The settings its mode abilities support, as the board reported them: {"effect": [1, 2, ...]}
+			'modes'			=> (object) ($this->modes ?? []),
 			'state'			=> (object) $states->all(),
 
 			//* The fingerprint authenticates the board, so it stays out
