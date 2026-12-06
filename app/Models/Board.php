@@ -94,42 +94,31 @@ class Board extends Model
 	}
 
 	/**
-	 * Set last_active to now for the board with this certificate fingerprint
+	 * Follow the board's presence: /iam, its alive reports and its MQTT connection
 	 *
-	 * A plain query: it runs on every /iam and /alive, and must neither bump
-	 * updated_at nor fire saved, which would clear the owner's cached devices.
+	 * Online also sets last_active to now. Only the changed columns are written,
+	 * in one query, quietly and without touching updated_at: alive reports come
+	 * every few minutes, and the saved event would drop the owner's cached
+	 * devices each time. Only an is_online change drops them, since QUERY and
+	 * EXECUTE read it from there.
 	 *
-	 * @param string $fingerprint
-	 * @return bool false when no board has this fingerprint
-	 */
-	public static function mark_active(string $fingerprint): bool
-	{
-		return static::where('fingerprint', $fingerprint)->toBase()->update(['last_active' => now()]) > 0;
-	}
-
-	/**
-	 * The board with this certificate fingerprint connected to the MQTT broker
-	 *
-	 * A plain query, for the same reasons as mark_active().
-	 *
-	 * @param string $fingerprint
+	 * @param bool $online
 	 * @return void
 	 */
-	public static function mark_online(string $fingerprint): void
+	public function set_online(bool $online): void
 	{
-		static::where('fingerprint', $fingerprint)->toBase()->update(['is_online' => true]);
-	}
+		$this->is_online = $online;
 
-	/**
-	 * The board with this certificate fingerprint lost or closed its MQTT connection
-	 *
-	 * A plain query, for the same reasons as mark_active().
-	 *
-	 * @param string $fingerprint
-	 * @return void
-	 */
-	public static function mark_offline(string $fingerprint): void
-	{
-		static::where('fingerprint', $fingerprint)->toBase()->update(['is_online' => false]);
+		if ($online) {
+			$this->last_active = now();
+		}
+
+		$online_changed = $this->isDirty('is_online');
+
+		static::withoutTimestamps(fn() => $this->saveQuietly());
+
+		if ($online_changed) {
+			User::forget_cached_devices($this->user_id);
+		}
 	}
 }

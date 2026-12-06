@@ -129,7 +129,9 @@ class GoogleCloudController extends Controller
 			->whereIn('uuid', $ids)
 			->load('states')
 			->mapWithKeys(fn(Device $device) => [
-				$device->uuid => ['status' => 'SUCCESS'] + $this->device_state($device),
+				$device->uuid => $device->board->is_online
+					? ['status' => 'SUCCESS'] + $this->device_state($device)
+					: ['status' => 'ERROR', 'errorCode' => 'deviceOffline', 'online' => false],
 			])
 			//
 		;
@@ -207,8 +209,9 @@ class GoogleCloudController extends Controller
 			$state[$config['field']] = $value;
 		}
 
-		//* No channel until the board has announced itself with /iam
-		if (!$device->board->channel) {
+		//* No channel until the board has announced itself with /iam, and while the board is
+		//* offline (power or network lost) nothing would receive the command
+		if (!$device->board->channel || !$device->board->is_online) {
 			return ['status' => 'ERROR', 'errorCode' => 'deviceOffline'];
 		}
 
@@ -231,7 +234,7 @@ class GoogleCloudController extends Controller
 	 */
 	private function device_state(Device $device): array
 	{
-		$state	= ['online' => true];
+		$state	= ['online' => (bool) $device->board->is_online];
 		$values	= $device->get_states();
 
 		foreach ($device->abilities as $ability) {

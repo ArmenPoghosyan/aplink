@@ -26,36 +26,33 @@ class MqttListen extends Command
 	{
 		$mqtt = MQTT::connection();
 
-		//* Every few minutes while connected
-		$mqtt->subscribe('alive/+', fn(string $topic) => $this->for_board($topic, Board::mark_active(...)));
+		//* Every few minutes while connected. It also proves the board online, in case
+		//* its online/ went unheard (this command was down, or deployed after it connected)
+		$mqtt->subscribe('alive/+', fn(string $topic) => $this->board($topic)?->set_online(true));
 
 		//* Right after the board connects to the broker
-		$mqtt->subscribe('online/+', fn(string $topic) => $this->for_board($topic, Board::mark_online(...)));
+		$mqtt->subscribe('online/+', fn(string $topic) => $this->board($topic)?->set_online(true));
 
 		//* From the board when it closes the connection, or from the broker (the board's
-		//* last will) about 20 seconds after the connection is lost
-		$mqtt->subscribe('offline/+', fn(string $topic) => $this->for_board($topic, Board::mark_offline(...)));
+		//* last will) about 20 seconds after the connection is lost: power or network gone
+		$mqtt->subscribe('offline/+', fn(string $topic) => $this->board($topic)?->set_online(false));
 
 		$mqtt->loop(true);
 	}
 
 	/**
-	 * Call $mark with the fingerprint of the board that holds the topic's channel
+	 * Get the board that holds the topic's channel
 	 *
 	 * The topic is "<event>/<channel>". An unknown channel was replaced by a newer
 	 * /iam, so the message is about a connection the board no longer has.
 	 *
 	 * @param string $topic
-	 * @param callable(string): mixed $mark
-	 * @return void
+	 * @return Board|null
 	 */
-	private function for_board(string $topic, callable $mark): void
+	private function board(string $topic): ?Board
 	{
-		$channel		= substr($topic, strpos($topic, '/') + 1);
-		$fingerprint	= Board::whereRelation('channel', 'channel', $channel)->value('fingerprint');
+		$channel = substr($topic, strpos($topic, '/') + 1);
 
-		if ($fingerprint) {
-			$mark($fingerprint);
-		}
+		return Board::whereRelation('channel', 'channel', $channel)->first();
 	}
 }

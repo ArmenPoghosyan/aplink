@@ -54,7 +54,7 @@ class DeviceAPIController extends Controller
 		);
 
 		//* The board is alive, trusted or not
-		Board::mark_active($board->fingerprint);
+		$board->set_online(true);
 
 		if ($board->is_trusted) {
 			//* Generate the communication channel
@@ -100,16 +100,5 @@ class DeviceAPIController extends Controller
 		}
 
 		return unauthorized();
-	}
-
-	/**
-	 * Device is alive: refresh the board's last_active
-	 *
-	 * @param Request $request
-	 * @return JsonResponse
-	 */
-	public function alive(Request $request)
-	{
-		return Board::mark_active($request->fingerprint) ? success() : unauthorized();
 	}
 }
