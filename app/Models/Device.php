@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Helpers\{Consts, Modes};
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\{BelongsTo, BelongsToMany, HasMany};
 use PhpMqtt\Client\Facades\MQTT;
@@ -144,6 +145,11 @@ class Device extends Model
 	 */
 	public function push_state(array $state): void
 	{
+		//* Setting a color ends the running effect: the light shows the color itself
+		if (isset($state['color']) && !isset($state['effect']) && $this->abilities->contains('id', Consts::ABILITY_EFFECT_MODE)) {
+			$state['effect'] = Modes::LIGHT_EFFECT_SOLID;
+		}
+
 		$state = $this->save_states($state);
 
 		$channel = $this->board->channel;
