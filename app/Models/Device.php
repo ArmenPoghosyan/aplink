@@ -17,11 +17,13 @@ class Device extends Model
 		'is_passive',
 		'is_reportable',
 		'type',
+		'modes',
 	];
 
 	protected $casts = [
 		'is_passive'	=> 'boolean',
 		'is_reportable'	=> 'boolean',
+		'modes'			=> 'array',
 	];
 
 	protected $hidden = [

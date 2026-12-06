@@ -34,6 +34,11 @@ class DeviceAPIController extends Controller
 			'devices.*.abilities'	=> 'required|array',
 			'devices.*.abilities.*'	=> 'required|integer|exists:abilities,id',
 
+			//* The settings each mode ability supports: {"effect": [1, 2, ...]}
+			'devices.*.modes'		=> 'sometimes|array',
+			'devices.*.modes.*'		=> 'array',
+			'devices.*.modes.*.*'	=> 'integer|between:1,255',
+
 			'devices.*.state'		=> 'required|array',
 		]);
 
@@ -77,8 +82,9 @@ class DeviceAPIController extends Controller
 					]
 				);
 
-				// * Sync the abilities
+				// * Sync the abilities, and the settings of its modes: both follow the firmware
 				$device->abilities()->sync($device_details['abilities']);
+				$device->update(['modes' => $device_details['modes'] ?? null]);
 
 				// * If the device is not passive - update the states
 				if (!$device->is_passive) {

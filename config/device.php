@@ -99,11 +99,56 @@ return [
 					'command'		=> 'action.devices.commands.ColorAbsolute',
 					//* Google spells it differently in commands than in states
 					'param'			=> 'color.spectrumRGB',
+					//* Google Home's presets (Candle Light, Warm White, ...) come as a color temperature
+					//* in Kelvin instead: it is saved as the RGB color it looks like
+					'temperature_param'	=> 'color.temperature',
 					'attributes'	=> [
-						'colorModel'	=> 'rgb',
+						'colorModel'			=> 'rgb',
+						'colorTemperatureRange'	=> [
+							'temperatureMinK'	=> 2000,
+							'temperatureMaxK'	=> 9000,
+						],
 					],
 				]
 			]
-		]
+		],
+
+		//* Mode abilities: the setting of one mode (config/modes.php names them). Google takes
+		//* them all as one Modes trait, each as a mode named after its field.
+		Consts::ABILITY_SPEED_MODE	=> [
+			'type'		=> 'integer',
+			'field'		=> 'speed',
+
+			'providers'	=> [
+				Consts::PROVIDER_GOOGLE	=> [
+					'trait'		=> 'action.devices.traits.Modes',
+					'state'		=> 'currentModeSettings.speed',
+					'command'	=> 'action.devices.commands.SetModes',
+					'param'		=> 'updateModeSettings.speed',
+					'mode'		=> [
+						'synonyms'	=> ['speed'],
+						'ordered'	=> true,
+					],
+				]
+			]
+		],
+
+		Consts::ABILITY_EFFECT_MODE	=> [
+			'type'		=> 'integer',
+			'field'		=> 'effect',
+
+			'providers'	=> [
+				Consts::PROVIDER_GOOGLE	=> [
+					'trait'		=> 'action.devices.traits.Modes',
+					'state'		=> 'currentModeSettings.effect',
+					'command'	=> 'action.devices.commands.SetModes',
+					'param'		=> 'updateModeSettings.effect',
+					'mode'		=> [
+						'synonyms'	=> ['effect', 'light effect', 'animation', 'fx'],
+						'ordered'	=> false,
+					],
+				]
+			]
+		],
 	]
 ];

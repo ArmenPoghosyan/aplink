@@ -14,4 +14,6 @@ class Consts
 	const ABILITY_ON_OFF			= 1;
 	const ABILITY_BRIGHTNESS		= 2;
 	const ABILITY_COLOR				= 3;
+	const ABILITY_SPEED_MODE		= 4;
+	const ABILITY_EFFECT_MODE		= 5;
 }

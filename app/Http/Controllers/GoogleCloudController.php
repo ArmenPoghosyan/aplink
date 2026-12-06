@@ -3,9 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Helpers\Consts;
-use App\Models\Device;
+use App\Models\{Ability, Device};
 use Illuminate\Http\{JsonResponse, Request};
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 
 class GoogleCloudController extends Controller
 {
@@ -71,12 +72,17 @@ class GoogleCloudController extends Controller
 				$board	= $device->board;
 				$room	= $device->room;
 
-				$config = $device->abilities->pluck('id')->reduce(function ($carry, $ability_id) {
+				$config = $device->abilities->pluck('id')->reduce(function ($carry, $ability_id) use ($device) {
 					$config = config("device.abilities.{$ability_id}.providers.{$this->provider}");
 
 					//* Ability isn't supported by this provider
 					if (empty($config['trait'])) {
 						return $carry;
+					}
+
+					//* The mode abilities share one Modes trait, each adding its mode to it
+					if (isset($config['mode'])) {
+						$carry['attributes']['availableModes'][] = $this->google_mode($device, Ability::get_ability_field($ability_id), $config['mode']);
 					}
 
 					$carry['traits'][] = $config['trait'];
@@ -88,7 +94,7 @@ class GoogleCloudController extends Controller
 				return [
 					'id'							=> $device->uuid,
 					'type'							=> config("device.types.{$device->type}.{$this->provider}.name"),
-					'traits'						=> $config['traits'],
+					'traits'						=> array_values(array_unique($config['traits'])),
 					'attributes'					=> (object) $config['attributes'],
 					'willReportState'				=> false,
 					'notificationSupportedByAgent'	=> false,
@@ -191,22 +197,45 @@ class GoogleCloudController extends Controller
 		$state = [];
 
 		foreach ($executions as $execution) {
-			$config = $device->abilities
+			//* One ability takes most commands; SetModes has a part for each mode ability
+			$configs = $device->abilities
 				->map(fn($ability) => config("device.abilities.{$ability->id}"))
-				->first(fn($config) => ($config['providers'][$this->provider]['command'] ?? null) === ($execution['command'] ?? null));
+				->filter(fn($config) => ($config['providers'][$this->provider]['command'] ?? null) === ($execution['command'] ?? null));
 
-			if (!$config) {
+			if ($configs->isEmpty()) {
 				return ['status' => 'ERROR', 'errorCode' => 'functionNotSupported'];
 			}
 
-			$provider	= $config['providers'][$this->provider];
-			$value		= data_get($execution, 'params.' . ($provider['param'] ?? $provider['state']));
+			$taken = false;
+			foreach ($configs as $config) {
+				$provider	= $config['providers'][$this->provider];
+				$value		= data_get($execution, 'params.' . ($provider['param'] ?? $provider['state']));
 
-			if ($value === null) {
-				return ['status' => 'ERROR', 'errorCode' => 'protocolError'];
+				//* A color temperature instead of a color: saved as the color it looks like
+				if ($value === null && isset($provider['temperature_param'])) {
+					$kelvin	= data_get($execution, 'params.' . $provider['temperature_param']);
+					$value	= $kelvin === null ? null : $this->kelvin_to_rgb((int) $kelvin);
+				}
+
+				if ($value === null) {
+					continue;   // nothing in the command for this ability
+				}
+
+				//* A mode setting comes by its name
+				if (isset($provider['mode'])) {
+					$value = $this->setting_id($device, $config['field'], (string) $value);
+					if ($value === null) {
+						return ['status' => 'ERROR', 'errorCode' => 'functionNotSupported'];
+					}
+				}
+
+				$state[$config['field']] = $value;
+				$taken = true;
 			}
 
-			$state[$config['field']] = $value;
+			if (!$taken) {
+				return ['status' => 'ERROR', 'errorCode' => 'protocolError'];
+			}
 		}
 
 		//* No channel until the board has announced itself with /iam, and while the board is
@@ -240,14 +269,107 @@ class GoogleCloudController extends Controller
 		foreach ($device->abilities as $ability) {
 			$config = config("device.abilities.{$ability->id}");
 
-			$field	= $config['field'] ?? null;
-			$key	= $config['providers'][$this->provider]['state'] ?? null;
+			$field		= $config['field'] ?? null;
+			$provider	= $config['providers'][$this->provider] ?? [];
+			$key		= $provider['state'] ?? null;
 
-			if ($key && $values->has($field)) {
-				data_set($state, $key, $values->get($field));
+			if (!$key || !$values->has($field)) {
+				continue;
+			}
+
+			//* A mode setting goes by its name
+			$value = isset($provider['mode']) ? $this->setting_name($field, (int) $values->get($field)) : $values->get($field);
+			if ($value !== null) {
+				data_set($state, $key, $value);
 			}
 		}
 
 		return $state;
+	}
+
+	/**
+	 * Describe a mode ability as one mode of Google's Modes trait
+	 *
+	 * Its settings are the ones the board reported for the device (all of them until it
+	 * has), in the order of config/modes.php.
+	 *
+	 * @param Device $device
+	 * @param string $field the mode ability's field, which is also the mode's name
+	 * @param array $mode the provider's 'mode' config: synonyms, ordered
+	 * @return array
+	 */
+	private function google_mode(Device $device, string $field, array $mode): array
+	{
+		$supported = $device->modes[$field] ?? null;
+
+		return [
+			'name'			=> $field,
+			'name_values'	=> [['name_synonym' => $mode['synonyms'], 'lang' => 'en']],
+			'settings'		=> collect(config("modes.{$field}", []))
+				->when($supported !== null, fn($labels) => $labels->only($supported))
+				->map(fn(string $label) => [
+					'setting_name'		=> Str::slug($label, '_'),
+					'setting_values'	=> [['setting_synonym' => [Str::lower($label)], 'lang' => 'en']],
+				])
+				->values()
+				->all(),
+			'ordered'		=> $mode['ordered'] ?? false,
+		];
+	}
+
+	/**
+	 * Get the name Google knows a mode setting by, e.g. "rainbow_glitter"
+	 *
+	 * @param string $field
+	 * @param int $setting
+	 * @return string|null
+	 */
+	private function setting_name(string $field, int $setting): ?string
+	{
+		$label = config("modes.{$field}.{$setting}");
+
+		return $label === null ? null : Str::slug($label, '_');
+	}
+
+	/**
+	 * Get the mode setting Google names, when the device supports it
+	 *
+	 * @param Device $device
+	 * @param string $field
+	 * @param string $name e.g. "rainbow_glitter"
+	 * @return int|null
+	 */
+	private function setting_id(Device $device, string $field, string $name): ?int
+	{
+		$setting	= collect(config("modes.{$field}", []))->search(fn(string $label) => Str::slug($label, '_') === $name);
+		$supported	= $device->modes[$field] ?? null;
+
+		if ($setting === false || ($supported !== null && !in_array($setting, $supported))) {
+			return null;
+		}
+
+		return $setting;
+	}
+
+	/**
+	 * Get the color a white of the given temperature looks like, as 0xRRGGBB
+	 *
+	 * Tanner Helland's fit of the blackbody colors, good from 1000 K to 40000 K.
+	 *
+	 * @param int $kelvin
+	 * @return int
+	 */
+	private function kelvin_to_rgb(int $kelvin): int
+	{
+		$t		= max(1000, min(40000, $kelvin)) / 100;
+		$clamp	= fn(float $value) => (int) round(max(0, min(255, $value)));
+
+		$red	= $t <= 66 ? 255 : 329.698727446 * pow($t - 60, -0.1332047592);
+		$green	= $t <= 66
+			? 99.4708025861 * log($t) - 161.1195681661
+			: 288.1221695283 * pow($t - 60, -0.0755148492);
+		$blue	= $t >= 66 ? 255 : ($t <= 19 ? 0 : 138.5177312231 * log($t - 10) - 305.0447927307);
+
+		return ($clamp($red) << 16) | ($clamp($green) << 8) | $clamp($blue);
 	}
 }
