@@ -21,6 +21,7 @@ class Board extends Model
 	];
 
 	protected $casts = [
+		'is_online'		=> 'boolean',
 		'last_active'	=> 'datetime',
 	];
 
@@ -104,5 +105,31 @@ class Board extends Model
 	public static function mark_active(string $fingerprint): bool
 	{
 		return static::where('fingerprint', $fingerprint)->toBase()->update(['last_active' => now()]) > 0;
+	}
+
+	/**
+	 * The board with this certificate fingerprint connected to the MQTT broker
+	 *
+	 * A plain query, for the same reasons as mark_active().
+	 *
+	 * @param string $fingerprint
+	 * @return void
+	 */
+	public static function mark_online(string $fingerprint): void
+	{
+		static::where('fingerprint', $fingerprint)->toBase()->update(['is_online' => true]);
+	}
+
+	/**
+	 * The board with this certificate fingerprint lost or closed its MQTT connection
+	 *
+	 * A plain query, for the same reasons as mark_active().
+	 *
+	 * @param string $fingerprint
+	 * @return void
+	 */
+	public static function mark_offline(string $fingerprint): void
+	{
+		static::where('fingerprint', $fingerprint)->toBase()->update(['is_online' => false]);
 	}
 }
