@@ -2,9 +2,9 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\{Ability, Board, BoardChannel, Device, User};
+use App\Models\{Board, BoardChannel, Device, User};
 use Illuminate\Http\{JsonResponse, Request};
-use Illuminate\Support\Str;
+use Illuminate\Support\{Arr, Str};
 
 class DeviceAPIController extends Controller
 {
@@ -86,12 +86,15 @@ class DeviceAPIController extends Controller
 				$device->abilities()->sync($device_details['abilities']);
 				$device->update(['modes' => $device_details['modes'] ?? null]);
 
-				// * If the device is not passive - update the states
-				if (!$device->is_passive) {
-					// * Sync the states
+				if ($device->is_passive) {
+					//* A passive device (a sensor) knows its state: keep what it reports
 					$device->save_states($device_details['state']);
 				} else {
-					//* Give the current state to the device
+					//* Every other device is changed through the server, which keeps its state across
+					//* the board's restarts. The board only fills in what isn't kept yet (a new device
+					//* or ability), and gets the whole state back to apply.
+					$kept = $device->states->pluck('field')->all();
+					$device->save_states(Arr::except($device_details['state'], $kept));
 					$current_state[$device->internal_id] = $device->get_states();
 				}
 			}
