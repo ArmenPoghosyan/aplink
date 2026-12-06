@@ -1,16 +1,18 @@
 // Brand palette used by every Quasar component (color="primary", etc.)
-$primary: #0e9fb8;
+// Material 3 roles live in app.scss; these are the light-theme values,
+// app.scss swaps the CSS variables for the dark theme.
+$primary: #00819a;
 $secondary: #25cde6;
-$accent: #2a718d;
+$accent: #7c4dff;
 
-$dark: #161a23;
-$dark-page: #0d1017;
+$dark: #192123;
+$dark-page: #0d1416;
 
-$positive: #16a34a;
-$negative: #e11d48;
-$info: #0284c7;
-$warning: #f59e0b;
+$positive: #1e9e62;
+$negative: #d93a5b;
+$info: #2f6fed;
+$warning: #f2a900;
 
-$typography-font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-$generic-border-radius: 10px;
-$button-border-radius: 10px;
+$typography-font-family: 'Figtree', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+$generic-border-radius: 14px;
+$button-border-radius: 999px;

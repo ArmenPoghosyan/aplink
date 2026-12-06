@@ -24,7 +24,7 @@ defineProps({
     <Head title="Profile" />
 
     <AuthenticatedLayout title="Profile" subtitle="Manage your account settings and connected applications.">
-        <div class="max-width-lg q-gutter-y-lg">
+        <div class="max-width-lg column" style="gap: 24px">
             <UpdateProfileInformationForm :must_verify_email="mustVerifyEmail" :status="status" />
             <UpdatePasswordForm />
             <ConnectedApplications id="connected-applications" :connected_applications="connectedApplications" />

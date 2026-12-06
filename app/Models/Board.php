@@ -10,7 +10,6 @@ class Board extends Model
 	protected $fillable = [
 		'user_id',
 		'home_id',
-		'room_id',
 		'uuid',
 		'fingerprint',
 		'mac_address',
@@ -20,6 +19,17 @@ class Board extends Model
 		'sw_version',
 		'is_trusted'
 	];
+
+	protected $casts = [
+		'last_active'	=> 'datetime',
+	];
+
+	protected static function booted(): void
+	{
+		//* Clear the owner's cached devices, and the previous owner's when the board moves
+		static::saved(fn(Board $board) => User::forget_cached_devices($board->user_id, $board->getOriginal('user_id')));
+		static::deleted(fn(Board $board) => User::forget_cached_devices($board->user_id));
+	}
 
 	/** @return HasMany */
 	public function devices()
@@ -43,12 +53,6 @@ class Board extends Model
 	public function home()
 	{
 		return $this->belongsTo(Home::class);
-	}
-
-	/** @return BelongsTo */
-	public function room()
-	{
-		return $this->belongsTo(Room::class);
 	}
 
 	/**
@@ -86,5 +90,19 @@ class Board extends Model
 		}
 
 		return $channel;
+	}
+
+	/**
+	 * Set last_active to now for the board with this certificate fingerprint
+	 *
+	 * A plain query: it runs on every /iam and /alive, and must neither bump
+	 * updated_at nor fire saved, which would clear the owner's cached devices.
+	 *
+	 * @param string $fingerprint
+	 * @return bool false when no board has this fingerprint
+	 */
+	public static function mark_active(string $fingerprint): bool
+	{
+		return static::where('fingerprint', $fingerprint)->toBase()->update(['last_active' => now()]) > 0;
 	}
 }

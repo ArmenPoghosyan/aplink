@@ -65,13 +65,11 @@ class GoogleCloudController extends Controller
 	public function sync(Request $request)
 	{
 		$user = auth_user();
-		$devices = $user->devices()
-			->with('board.room')
-			->with('abilities')
-			->get()->map(function (Device $device) {
+		$devices = $user->cached_devices()
+			->map(function (Device $device) {
 
 				$board	= $device->board;
-				$room	= $board->room ?? null;
+				$room	= $device->room;
 
 				$config = $device->abilities->pluck('id')->reduce(function ($carry, $ability_id) {
 					$config = config("device.abilities.{$ability_id}.providers.{$this->provider}");
@@ -127,10 +125,9 @@ class GoogleCloudController extends Controller
 	{
 		$ids = collect($request->input('inputs.0.payload.devices', []))->pluck('id')->filter();
 
-		$devices = auth_user()->devices()
-			->whereIn('devices.uuid', $ids)
-			->with('abilities', 'states')
-			->get()
+		$devices = auth_user()->cached_devices()
+			->whereIn('uuid', $ids)
+			->load('states')
 			->mapWithKeys(fn(Device $device) => [
 				$device->uuid => ['status' => 'SUCCESS'] + $this->device_state($device),
 			])
@@ -153,10 +150,10 @@ class GoogleCloudController extends Controller
 		$commands	= collect($request->input('inputs.0.payload.commands', []));
 		$ids		= $commands->pluck('devices')->flatten(1)->pluck('id')->filter()->unique();
 
-		$devices = auth_user()->devices()
-			->whereIn('devices.uuid', $ids)
-			->with('abilities', 'states', 'board.channel')
-			->get()->keyBy('uuid')
+		$devices = auth_user()->cached_devices()
+			->whereIn('uuid', $ids)
+			->load('states')
+			->keyBy('uuid')
 			//
 		;
 
@@ -222,7 +219,8 @@ class GoogleCloudController extends Controller
 			return ['status' => 'ERROR', 'errorCode' => 'transientError'];
 		}
 
-		return ['status' => 'SUCCESS', 'states' => $this->device_state($device->load('states'))];
+		//* push_state already updated the loaded states
+		return ['status' => 'SUCCESS', 'states' => $this->device_state($device)];
 	}
 
 	/**

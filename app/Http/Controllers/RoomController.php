@@ -1,0 +1,85 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Http\Requests\SaveRoomRequest;
+use App\Models\{Device, Home, Room};
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\{DB, Gate};
+
+class RoomController extends Controller
+{
+	/**
+	 * Create a room and move the chosen devices into it
+	 *
+	 * @param SaveRoomRequest $request
+	 * @param Home $home
+	 * @return RedirectResponse
+	 */
+	public function store(SaveRoomRequest $request, Home $home): RedirectResponse
+	{
+		DB::transaction(function () use ($request, $home) {
+			$room = $home->rooms()->create($request->safe()->only('name'));
+
+			$this->place_devices($home, $room, $request->validated('devices', []));
+		});
+
+		return back();
+	}
+
+	/**
+	 * Rename a room and, when given, change which devices are in it
+	 *
+	 * @param SaveRoomRequest $request
+	 * @param Home $home
+	 * @param Room $room
+	 * @return RedirectResponse
+	 */
+	public function update(SaveRoomRequest $request, Home $home, Room $room): RedirectResponse
+	{
+		DB::transaction(function () use ($request, $home, $room) {
+			$room->update($request->safe()->only('name'));
+
+			if ($request->has('devices')) {
+				$this->place_devices($home, $room, $request->validated('devices', []));
+			}
+		});
+
+		return back();
+	}
+
+	/**
+	 * Delete a room, its devices stay in the home without a room
+	 *
+	 * @param Home $home
+	 * @param Room $room
+	 * @return RedirectResponse
+	 */
+	public function destroy(Home $home, Room $room): RedirectResponse
+	{
+		Gate::authorize('update', $home);
+
+		$room->delete();
+
+		return back();
+	}
+
+	/**
+	 * Make the given devices the only ones in the room
+	 *
+	 * The listed devices move in from wherever they were, the rest leave the room.
+	 *
+	 * @param Home $home
+	 * @param Room $room
+	 * @param array<int, string> $uuids
+	 * @return void
+	 */
+	private function place_devices(Home $home, Room $room, array $uuids): void
+	{
+		Device::inHome($home)->where('room_id', $room->id)->whereNotIn('uuid', $uuids)->update(['room_id' => null]);
+		Device::inHome($home)->whereIn('uuid', $uuids)->update(['room_id' => $room->id]);
+
+		//* Mass updates fire no Device events
+		$home->forget_cached_devices();
+	}
+}

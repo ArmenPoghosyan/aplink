@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\{Ability, Board, BoardChannel, Device};
+use App\Models\{Ability, Board, BoardChannel, Device, User};
 use Illuminate\Http\{JsonResponse, Request};
 use Illuminate\Support\Str;
 
@@ -53,6 +53,9 @@ class DeviceAPIController extends Controller
 			]
 		);
 
+		//* The board is alive, trusted or not
+		Board::mark_active($board->fingerprint);
+
 		if ($board->is_trusted) {
 			//* Generate the communication channel
 			$board_channel	= $board->generate_channel(BoardChannel::TYPE_MQTT);
@@ -80,17 +83,15 @@ class DeviceAPIController extends Controller
 				// * If the device is not passive - update the states
 				if (!$device->is_passive) {
 					// * Sync the states
-					foreach ($device_details['state'] as $field => $value) {
-						$device->states()->updateOrCreate(
-							['field'	=> $field],
-							['value'	=> $value],
-						);
-					}
+					$device->save_states($device_details['state']);
 				} else {
 					//* Give the current state to the device
 					$current_state[$device->internal_id] = $device->get_states();
 				}
 			}
+
+			//* Ability syncs fire no model events, and the cache may have been rebuilt mid-sync
+			User::forget_cached_devices($board->user_id);
 
 			return success([
 				'state'		=> $current_state,
@@ -102,15 +103,13 @@ class DeviceAPIController extends Controller
 	}
 
 	/**
-	 * Device is alive
+	 * Device is alive: refresh the board's last_active
 	 *
 	 * @param Request $request
 	 * @return JsonResponse
 	 */
 	public function alive(Request $request)
 	{
-		$fingerprint = $request->fingerprint();
-
-		return response()->json(compact('fingerprint'));
+		return Board::mark_active($request->fingerprint) ? success() : unauthorized();
 	}
 }

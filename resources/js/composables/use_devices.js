@@ -1,0 +1,185 @@
+import { ref, watch } from 'vue';
+import axios from 'axios';
+import { Notify } from 'quasar';
+
+// Everything a device can do comes from its abilities. Each ability names a
+// control type (toggle, slider, color) in config/device.php, and the UI only
+// ever looks at those control types — never at the device type.
+
+// Rooms take turns through the colour families, keyed by id so a room keeps its colour
+const room_tones = ['cyan', 'violet', 'rose', 'green', 'orange', 'blue', 'amber'];
+
+export const room_tone = (room_id) => (room_id ? room_tones[room_id % room_tones.length] : 'cyan');
+
+export const int_to_hex = (value) => `#${Number(value ?? 0).toString(16).padStart(6, '0')}`;
+export const hex_to_int = (hex) => parseInt(hex.replace('#', ''), 16);
+
+// The device's abilities with how each one is controlled, in config order
+export function device_controls(device, abilities) {
+    return device.abilities
+        .map((field) => ({ field, ...abilities[field] }))
+        .filter((ability) => ability.control);
+}
+
+export function find_control(device, abilities, type) {
+    return device_controls(device, abilities).find((ability) => ability.control.type === type) ?? null;
+}
+
+export function can_control(device) {
+    return device.is_online && !device.is_passive;
+}
+
+// null when the device can't be switched on and off
+export function is_on(device, abilities) {
+    const toggle = find_control(device, abilities, 'toggle');
+
+    return toggle ? Boolean(device.state[toggle.field]) : null;
+}
+
+// Highlighted on screen: switched on, or a dimmer-only device above its minimum
+export function is_active(device, abilities) {
+    const on = is_on(device, abilities);
+
+    if (on !== null) {
+        return on;
+    }
+
+    const slider = find_control(device, abilities, 'slider');
+
+    return slider ? Number(device.state[slider.field] ?? 0) > (slider.min ?? 0) : false;
+}
+
+export function status_text(device, abilities) {
+    if (!device.is_online) {
+        return 'Offline';
+    }
+
+    const on = is_on(device, abilities);
+
+    if (on === false) {
+        return 'Off';
+    }
+
+    const slider = find_control(device, abilities, 'slider');
+
+    if (slider && device.state[slider.field] !== undefined) {
+        return `${device.state[slider.field]}${slider.control.unit ?? ''}`;
+    }
+
+    return on ? 'On' : '';
+}
+
+// The colour a light is set to. null for white light, which keeps the warm
+// colour family of its type and stays visible on light backgrounds.
+export function light_color(device, abilities) {
+    const color = find_control(device, abilities, 'color');
+
+    if (!color || device.state[color.field] === undefined) {
+        return null;
+    }
+
+    const value = Number(device.state[color.field]);
+    const is_near_white = [16, 8, 0].every((shift) => ((value >> shift) & 0xff) > 220);
+
+    return is_near_white ? null : int_to_hex(value);
+}
+
+// CSS variables that tint a device's tile and controls in its light colour,
+// on top of its type's tone-* class
+export function tone_style(device, abilities) {
+    const color = light_color(device, abilities);
+
+    if (!color) {
+        return {};
+    }
+
+    const value = hex_to_int(color);
+    const luminance = (0.299 * ((value >> 16) & 0xff) + 0.587 * ((value >> 8) & 0xff) + 0.114 * (value & 0xff)) / 255;
+
+    return {
+        '--tone-solid': color,
+        '--tone-on-solid': luminance > 0.6 ? '#1b1b1b' : '#ffffff',
+        '--tone-container': `color-mix(in srgb, ${color} 30%, var(--md-tile))`,
+        '--tone-on-container': 'var(--md-on-surface)',
+    };
+}
+
+// What to send when a slider is released. Like a dimmer: moving it switches
+// the device on, and dragging it all the way down switches it off.
+export function slider_changes(device, abilities, slider, value) {
+    const toggle = find_control(device, abilities, 'toggle');
+
+    if (!toggle) {
+        return { [slider.field]: value };
+    }
+
+    if (value <= (slider.min ?? 0)) {
+        return { [toggle.field]: false };
+    }
+
+    return { [slider.field]: value, ...(is_on(device, abilities) ? {} : { [toggle.field]: true }) };
+}
+
+// Keeps a local copy of the devices so controls respond instantly, sends the
+// change in the background and rolls it back if the device can't be reached.
+export function use_device_control(source) {
+    const devices = ref([]);
+
+    // Changes still on their way to the board, so a refresh doesn't undo them on screen
+    const pending = new Map();
+
+    watch(
+        source,
+        (fresh) => {
+            devices.value = fresh.map((device) => ({
+                ...device,
+                state: { ...device.state, ...pending.get(device.uuid)?.state },
+            }));
+        },
+        { immediate: true },
+    );
+
+    const find = (uuid) => devices.value.find((device) => device.uuid === uuid);
+
+    const set_state = async (uuid, changes) => {
+        const device = find(uuid);
+
+        if (!device) {
+            return;
+        }
+
+        const previous = { ...device.state };
+        const entry = pending.get(uuid) ?? { state: {}, request: 0 };
+        const request = ++entry.request;
+
+        Object.assign(entry.state, changes);
+        pending.set(uuid, entry);
+        device.state = { ...device.state, ...changes };
+
+        // Only the newest request of a device decides what ends up on screen
+        const is_latest = () => request === entry.request;
+
+        try {
+            const { data } = await axios.patch(route('devices.state', uuid), { state: changes });
+
+            if (is_latest() && find(uuid)) {
+                find(uuid).state = data.device.state;
+            }
+        } catch (error) {
+            if (is_latest() && find(uuid)) {
+                find(uuid).state = previous;
+            }
+
+            Notify.create({
+                type: 'negative',
+                message: error.response?.data?.message ?? `Couldn't update ${device.name}.`,
+            });
+        } finally {
+            if (is_latest()) {
+                pending.delete(uuid);
+            }
+        }
+    };
+
+    return { devices, set_state };
+}

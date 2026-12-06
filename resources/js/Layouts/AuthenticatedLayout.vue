@@ -1,8 +1,12 @@
 <script setup>
-import { computed, ref } from 'vue';
-import { router, usePage } from '@inertiajs/vue3';
+// Material 3 app shell: a navigation rail beside the content on tablets and
+// desktops, a top app bar plus a bottom navigation bar on phones.
+import { computed } from 'vue';
+import { usePage } from '@inertiajs/vue3';
+import { useQuasar } from 'quasar';
 import AppLogo from '@/Components/AppLogo.vue';
 import ThemeToggle from '@/Components/ThemeToggle.vue';
+import UserMenu from '@/Components/UserMenu.vue';
 import { link_to } from '@/composables/use_link';
 
 defineProps({
@@ -17,119 +21,97 @@ defineProps({
 });
 
 const page = usePage();
-const user = computed(() => page.props.auth.user);
-const user_initial = computed(() => user.value.name.charAt(0).toUpperCase());
+const $q = useQuasar();
+const current_home = computed(() => page.props.current_home);
+const is_compact = computed(() => $q.screen.lt.sm);
 
-const drawer_open = ref(false);
+// Each item is active on any of its routes
+const nav_items = computed(() =>
+    [
+        { label: 'Home', icon: 'sym_r_home', url: route('dashboard'), routes: ['dashboard', 'homes.show'] },
+        current_home.value && {
+            label: 'Settings',
+            icon: 'sym_r_tune',
+            url: route('homes.edit', current_home.value.id),
+            routes: ['homes.edit'],
+        },
+        { label: 'Profile', icon: 'sym_r_person', url: route('profile.edit'), routes: ['profile.edit'] },
+    ].filter(Boolean),
+);
 
-const nav_items = [
-    { label: 'Dashboard', icon: 'sym_r_space_dashboard', route_name: 'dashboard' },
-    { label: 'Profile', icon: 'sym_r_person', route_name: 'profile.edit' },
-];
-
-const log_out = () => router.post(route('logout'));
+const is_active = (item) => item.routes.some((name) => route().current(name));
 </script>
 
 <template>
-    <q-layout view="hHh lpR fFf">
-        <q-header class="app-header">
-            <q-toolbar class="max-width-xl q-mx-auto q-px-md" style="min-height: 64px">
-                <q-btn
-                    flat
-                    round
-                    icon="sym_r_menu"
-                    class="lt-sm q-mr-sm"
-                    aria-label="Open menu"
-                    @click="drawer_open = !drawer_open"
-                />
+    <q-layout view="lHh lpR lFf">
+        <!-- Phones: top app bar -->
+        <q-header v-if="is_compact" class="app-header">
+            <q-toolbar class="q-px-md" style="min-height: 64px">
+                <a v-bind="link_to(route('dashboard'))" class="app-shell__logo">
+                    <AppLogo height="30px" />
+                </a>
+                <q-space />
+                <ThemeToggle />
+                <UserMenu class="q-ml-xs" />
+            </q-toolbar>
+        </q-header>
 
-                <a v-bind="link_to(route('dashboard'))" style="text-decoration: none; color: inherit">
-                    <AppLogo height="36px" />
+        <!-- Tablets and desktops: navigation rail -->
+        <q-drawer v-else :model-value="true" side="left" :width="96" behavior="desktop" class="app-rail">
+            <div class="app-rail__inner column items-center no-wrap full-height q-py-lg">
+                <a v-bind="link_to(route('dashboard'))" class="app-shell__logo" aria-label="APLink home">
+                    <AppLogo mark_only height="36px" />
                 </a>
 
-                <q-tabs
-                    shrink
-                    no-caps
-                    inline-label
-                    indicator-color="primary"
-                    active-color="primary"
-                    class="gt-xs q-ml-xl"
-                    :model-value="route().current()"
-                >
-                    <q-tab
+                <nav class="column items-center q-mt-xl" style="gap: 12px" aria-label="Main">
+                    <a
                         v-for="item in nav_items"
-                        :key="item.route_name"
-                        :name="item.route_name"
-                        :icon="item.icon"
-                        :label="item.label"
-                        @click="router.visit(route(item.route_name))"
-                    />
-                </q-tabs>
+                        :key="item.label"
+                        class="nav-item"
+                        :class="{ 'nav-item--active': is_active(item) }"
+                        :aria-current="is_active(item) ? 'page' : undefined"
+                        v-bind="link_to(item.url)"
+                    >
+                        <span class="nav-item__indicator">
+                            <q-icon :name="item.icon" size="24px" />
+                        </span>
+                        <span class="nav-item__label">{{ item.label }}</span>
+                    </a>
+                </nav>
 
                 <q-space />
 
                 <ThemeToggle />
-
-                <q-btn flat no-caps class="q-ml-sm q-px-sm">
-                    <q-avatar size="32px" color="primary" text-color="white">{{ user_initial }}</q-avatar>
-                    <span class="gt-xs q-ml-sm">{{ user.name }}</span>
-                    <q-icon name="sym_r_expand_more" size="20px" class="q-ml-xs" />
-
-                    <q-menu anchor="bottom right" self="top right" :offset="[0, 8]">
-                        <q-list style="min-width: 220px">
-                            <q-item>
-                                <q-item-section>
-                                    <q-item-label class="text-weight-medium">{{ user.name }}</q-item-label>
-                                    <q-item-label caption>{{ user.email }}</q-item-label>
-                                </q-item-section>
-                            </q-item>
-                            <q-separator />
-                            <q-item v-close-popup clickable v-bind="link_to(route('profile.edit'))">
-                                <q-item-section avatar><q-icon name="sym_r_person" /></q-item-section>
-                                <q-item-section>Profile</q-item-section>
-                            </q-item>
-                            <q-item v-close-popup clickable @click="log_out">
-                                <q-item-section avatar><q-icon name="sym_r_logout" /></q-item-section>
-                                <q-item-section>Log out</q-item-section>
-                            </q-item>
-                        </q-list>
-                    </q-menu>
-                </q-btn>
-            </q-toolbar>
-        </q-header>
-
-        <!-- Mobile navigation -->
-        <q-drawer v-model="drawer_open" overlay behavior="mobile" :width="260">
-            <div class="q-pa-md">
-                <AppLogo height="36px" />
+                <UserMenu anchor="top right" self="bottom left" class="q-mt-sm" />
             </div>
-            <q-list padding>
-                <q-item
-                    v-for="item in nav_items"
-                    :key="item.route_name"
-                    clickable
-                    :active="route().current(item.route_name)"
-                    active-class="text-primary"
-                    v-bind="link_to(route(item.route_name))"
-                >
-                    <q-item-section avatar><q-icon :name="item.icon" /></q-item-section>
-                    <q-item-section>{{ item.label }}</q-item-section>
-                </q-item>
-                <q-separator spaced />
-                <q-item clickable @click="log_out">
-                    <q-item-section avatar><q-icon name="sym_r_logout" /></q-item-section>
-                    <q-item-section>Log out</q-item-section>
-                </q-item>
-            </q-list>
         </q-drawer>
 
+        <!-- Phones: navigation bar -->
+        <q-footer v-if="is_compact" class="app-nav-bar">
+            <nav class="row no-wrap" aria-label="Main">
+                <a
+                    v-for="item in nav_items"
+                    :key="item.label"
+                    class="nav-item col"
+                    :class="{ 'nav-item--active': is_active(item) }"
+                    :aria-current="is_active(item) ? 'page' : undefined"
+                    v-bind="link_to(item.url)"
+                >
+                    <span class="nav-item__indicator">
+                        <q-icon :name="item.icon" size="24px" />
+                    </span>
+                    <span class="nav-item__label">{{ item.label }}</span>
+                </a>
+            </nav>
+        </q-footer>
+
         <q-page-container>
-            <q-page class="q-px-md q-py-xl">
+            <q-page class="app-page">
                 <div class="max-width-xl q-mx-auto">
-                    <div v-if="title" class="q-mb-lg">
-                        <div class="text-h4 text-weight-bold">{{ title }}</div>
+                    <header v-if="title" class="q-mb-lg">
+                        <h1 class="md-headline">{{ title }}</h1>
                         <div v-if="subtitle" class="text-body1 text-muted q-mt-xs">{{ subtitle }}</div>
-                    </div>
+                    </header>
 
                     <slot />
                 </div>
@@ -137,3 +119,94 @@ const log_out = () => router.post(route('logout'));
         </q-page-container>
     </q-layout>
 </template>
+
+<style scoped>
+.app-shell__logo {
+    display: block;
+    color: inherit;
+    text-decoration: none;
+}
+
+/* Covers Quasar's default drawer background */
+.app-rail__inner {
+    background: var(--md-surface);
+}
+
+.app-page {
+    padding: 24px 16px 32px;
+}
+
+@media (min-width: 600px) {
+    .app-page {
+        padding: 32px 32px 48px;
+    }
+}
+
+.app-nav-bar {
+    background: var(--md-surface-container);
+    color: var(--md-on-surface);
+    padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Material 3 navigation item: icon inside a pill indicator, label below */
+.nav-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 12px 0 16px;
+    color: var(--md-on-surface-variant);
+    text-decoration: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.app-rail .nav-item {
+    padding: 0;
+}
+
+.nav-item__indicator {
+    display: grid;
+    place-items: center;
+    width: 64px;
+    height: 32px;
+    border-radius: 16px;
+    transition: background-color 0.2s ease;
+}
+
+.app-rail .nav-item__indicator {
+    width: 56px;
+}
+
+.nav-item:hover .nav-item__indicator {
+    background: color-mix(in srgb, var(--md-on-surface) 8%, transparent);
+}
+
+.nav-item:focus-visible {
+    outline: none;
+}
+
+.nav-item:focus-visible .nav-item__indicator {
+    outline: 3px solid var(--md-primary);
+    outline-offset: 2px;
+}
+
+.nav-item__label {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+}
+
+.nav-item--active {
+    color: var(--md-on-surface);
+}
+
+.nav-item--active .nav-item__indicator,
+.nav-item--active:hover .nav-item__indicator {
+    background: var(--md-secondary-container);
+    color: var(--md-on-secondary-container);
+}
+
+.nav-item--active .nav-item__label {
+    font-weight: 700;
+}
+</style>

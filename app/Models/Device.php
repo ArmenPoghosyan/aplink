@@ -11,6 +11,7 @@ class Device extends Model
 	protected $fillable = [
 		'uuid',
 		'board_id',
+		'room_id',
 		'internal_id',
 		'name',
 		'is_passive',
@@ -30,10 +31,22 @@ class Device extends Model
 		'is_reportable'
 	];
 
+	protected static function booted(): void
+	{
+		static::saved(fn(Device $device) => User::forget_cached_devices($device->board?->user_id));
+		static::deleted(fn(Device $device) => User::forget_cached_devices($device->board?->user_id));
+	}
+
 	/** @return BelongsTo */
 	public function board()
 	{
 		return $this->belongsTo(Board::class);
+	}
+
+	/** @return BelongsTo */
+	public function room()
+	{
+		return $this->belongsTo(Room::class);
 	}
 
 	/** @return BelongsToMany */
@@ -46,6 +59,20 @@ class Device extends Model
 	public function states()
 	{
 		return $this->hasMany(DeviceState::class);
+	}
+
+	/**
+	 * Get only the devices of the given home
+	 *
+	 * @param mixed $query
+	 * @param Home|int $home
+	 * @return mixed
+	 */
+	public function scopeInHome(mixed $query, Home|int $home)
+	{
+		$home_id = $home instanceof Home ? $home->id : $home;
+
+		return $query->whereHas('board', fn($query) => $query->where('home_id', $home_id));
 	}
 
 	/**
@@ -68,6 +95,43 @@ class Device extends Model
 	}
 
 	/**
+	 * Save state fields in a single query
+	 *
+	 * If the states are already loaded they are updated in place,
+	 * so reading them afterwards doesn't need another query.
+	 *
+	 * @param array<string, mixed> $state e.g. ['brightness' => 20]
+	 * @return \Illuminate\Support\Collection the saved state, converted to its types
+	 */
+	public function save_states(array $state)
+	{
+		$state = collect($state)->mapWithKeys(fn($value, $field) => [$field => Ability::convert_type($field, $value)]);
+
+		if ($state->isEmpty()) {
+			return $state;
+		}
+
+		DeviceState::upsert(
+			$state->map(fn($value, $field) => ['device_id' => $this->id, 'field' => $field, 'value' => $value])->values()->all(),
+			['device_id', 'field'],
+			['value'],
+		);
+
+		if ($this->relationLoaded('states')) {
+			$states = $this->states->keyBy('field');
+
+			foreach ($state as $field => $value) {
+				$model = $states->get($field) ?? new DeviceState(['device_id' => $this->id, 'field' => $field]);
+				$states->put($field, $model->forceFill(['value' => $value]));
+			}
+
+			$this->setRelation('states', $states->values());
+		}
+
+		return $state;
+	}
+
+	/**
 	 * Save state fields and push them to the board over MQTT
 	 *
 	 * The board receives {"state": {...}} on "<channel>/<internal_id>" and applies it
@@ -78,14 +142,7 @@ class Device extends Model
 	 */
 	public function push_state(array $state): void
 	{
-		$state = collect($state)->mapWithKeys(fn($value, $field) => [$field => Ability::convert_type($field, $value)]);
-
-		foreach ($state as $field => $value) {
-			$this->states()->updateOrCreate(
-				['field'	=> $field],
-				['value'	=> $value],
-			);
-		}
+		$state = $this->save_states($state);
 
 		$channel = $this->board->channel;
 

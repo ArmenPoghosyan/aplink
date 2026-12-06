@@ -34,6 +34,9 @@ class HandleInertiaRequests extends Middleware
             'auth' => [
                 'user' => $request->user(),
             ],
+            'current_home' => fn () => $request->user()
+                ?->current_home($request->session()->get('home_id'))
+                ?->only('id', 'name'),
         ];
     }
 }

@@ -30,6 +30,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
 		$middleware->alias([
 			'device' => \App\Http\Middleware\AuthenticateDevice::class,
+			'has_home' => \App\Http\Middleware\EnsureUserHasHome::class,
 		]);
 	})
 	->withExceptions(function (Exceptions $exceptions): void {

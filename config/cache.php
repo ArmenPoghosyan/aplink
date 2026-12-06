@@ -131,6 +131,15 @@ return [
     |
     */
 
-    'serializable_classes' => false,
+    'serializable_classes' => [
+        // User::cached_devices() - devices with their board, channel, room and abilities
+        \Illuminate\Database\Eloquent\Collection::class,
+        \Illuminate\Database\Eloquent\Relations\Pivot::class,
+        \App\Models\Ability::class,
+        \App\Models\Board::class,
+        \App\Models\BoardChannel::class,
+        \App\Models\Device::class,
+        \App\Models\Room::class,
+    ],
 
 ];

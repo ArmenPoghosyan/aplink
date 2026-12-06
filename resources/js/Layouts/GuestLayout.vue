@@ -23,20 +23,18 @@ defineProps({
                     <ThemeToggle />
                 </div>
 
-                <a v-bind="link_to('/')" class="q-mb-lg" style="text-decoration: none; color: inherit">
-                    <AppLogo height="56px" />
+                <a v-bind="link_to('/')" class="q-mb-xl" style="text-decoration: none; color: inherit">
+                    <AppLogo height="52px" />
                 </a>
 
-                <q-card flat class="app-card max-width-sm">
-                    <q-card-section v-if="title" class="q-pb-none q-pt-lg q-px-lg">
-                        <div class="text-h5 text-weight-bold">{{ title }}</div>
-                        <div v-if="subtitle" class="text-body2 text-muted q-mt-xs">{{ subtitle }}</div>
-                    </q-card-section>
+                <div class="guest-card max-width-sm">
+                    <div v-if="title" class="q-mb-lg">
+                        <h1 class="md-headline">{{ title }}</h1>
+                        <div v-if="subtitle" class="text-body1 text-muted q-mt-sm">{{ subtitle }}</div>
+                    </div>
 
-                    <q-card-section class="q-pa-lg">
-                        <slot />
-                    </q-card-section>
-                </q-card>
+                    <slot />
+                </div>
 
                 <div v-if="$slots.footer" class="q-mt-lg text-body2">
                     <slot name="footer" />
@@ -45,3 +43,29 @@ defineProps({
         </q-page-container>
     </q-layout>
 </template>
+
+<style scoped>
+/* Frosted card over the colourful mesh */
+.guest-card {
+    padding: 32px 28px;
+    border-radius: 32px;
+    background: color-mix(in srgb, var(--md-surface-container-lowest) 82%, transparent);
+    backdrop-filter: saturate(160%) blur(24px);
+    box-shadow:
+        0 1px 0 rgba(255, 255, 255, 0.6) inset,
+        0 24px 64px -24px rgba(20, 40, 90, 0.35);
+}
+
+:global(.body--dark) .guest-card {
+    background: color-mix(in srgb, var(--md-surface-container) 78%, transparent);
+    box-shadow:
+        0 1px 0 rgba(255, 255, 255, 0.06) inset,
+        0 24px 64px -24px rgba(0, 0, 0, 0.6);
+}
+
+@media (min-width: 600px) {
+    .guest-card {
+        padding: 40px;
+    }
+}
+</style>

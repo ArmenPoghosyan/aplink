@@ -33,6 +33,29 @@ class Ability extends Model
 	}
 
 	/**
+	 * Get the validation rules of a value for the ability
+	 *
+	 * @param string|int $field
+	 * @return array<int, string>
+	 */
+	public static function get_rules(string|int $field): array
+	{
+		$ability_id	= is_string($field) ? self::get_ability_id($field) : $field;
+		$config		= config("device.abilities.{$ability_id}", []);
+
+		return array_values(array_filter([
+			match ($config['type'] ?? null) {
+				'bool', 'boolean'	=> 'boolean',
+				'int', 'integer'	=> 'integer',
+				'string'			=> 'string',
+				default				=> null
+			},
+			isset($config['min']) ? "min:{$config['min']}" : null,
+			isset($config['max']) ? "max:{$config['max']}" : null,
+		]));
+	}
+
+	/**
 	 * Get the ability value in the correct type representation
 	 *
 	 * @param string|int $field
