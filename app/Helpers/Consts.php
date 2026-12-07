@@ -16,4 +16,6 @@ class Consts
 	const ABILITY_COLOR				= 3;
 	const ABILITY_SPEED_MODE		= 4;
 	const ABILITY_EFFECT_MODE		= 5;
+	const ABILITY_TEMPERATURE		= 6;
+	const ABILITY_HUMIDITY			= 7;
 }

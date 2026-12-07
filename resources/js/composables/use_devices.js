@@ -74,6 +74,15 @@ export function status_text(device, abilities) {
         return `${device.state[slider.field]}${slider.control.unit ?? ''}`;
     }
 
+    // A sensor shows what it measures, e.g. "25°C · 50%"
+    const readings = device_controls(device, abilities)
+        .filter((ability) => ability.control.type === 'reading' && device.state[ability.field] !== undefined)
+        .map((ability) => `${device.state[ability.field]}${ability.control.unit ?? ''}`);
+
+    if (readings.length) {
+        return readings.join(' · ');
+    }
+
     return on ? 'On' : '';
 }
 

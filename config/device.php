@@ -163,5 +163,54 @@ return [
 				]
 			]
 		],
+
+		//* Sensor abilities: measured by the board, never set from here
+		Consts::ABILITY_TEMPERATURE	=> [
+			'type'		=> 'float',
+			'field'		=> 'temperature',
+
+			'control'	=> [
+				'type'	=> 'reading',
+				'label'	=> 'Temperature',
+				'unit'	=> '°C',
+			],
+
+			'providers'	=> [
+				Consts::PROVIDER_GOOGLE	=> [
+					'trait'			=> 'action.devices.traits.TemperatureControl',
+					'state'			=> 'temperatureAmbientCelsius',
+					'attributes'	=> [
+						'queryOnlyTemperatureControl'	=> true,
+						'temperatureUnitForUX'			=> 'C',
+						//* Every reading must fall inside it
+						'temperatureRange'				=> [
+							'minThresholdCelsius'	=> -40,
+							'maxThresholdCelsius'	=> 125,
+						],
+					],
+				]
+			]
+		],
+
+		Consts::ABILITY_HUMIDITY	=> [
+			'type'		=> 'integer',
+			'field'		=> 'humidity',
+
+			'control'	=> [
+				'type'	=> 'reading',
+				'label'	=> 'Humidity',
+				'unit'	=> '%',
+			],
+
+			'providers'	=> [
+				Consts::PROVIDER_GOOGLE	=> [
+					'trait'			=> 'action.devices.traits.HumiditySetting',
+					'state'			=> 'humidityAmbientPercent',
+					'attributes'	=> [
+						'queryOnlyHumiditySetting'	=> true,
+					],
+				]
+			]
+		],
 	]
 ];

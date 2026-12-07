@@ -47,6 +47,7 @@ class Ability extends Model
 			match ($config['type'] ?? null) {
 				'bool', 'boolean'	=> 'boolean',
 				'int', 'integer'	=> 'integer',
+				'float', 'number'	=> 'numeric',
 				'string'			=> 'string',
 				default				=> null
 			},
@@ -72,6 +73,7 @@ class Ability extends Model
 		return match ($config['type']) {
 			'bool', 'boolean'	=> (bool)$value,
 			'int', 'integer'	=> (int)$value,
+			'float', 'number'	=> (float)$value,
 			'string'			=> (string)$value,
 			default				=> $value
 		};
