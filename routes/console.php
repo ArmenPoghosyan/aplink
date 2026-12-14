@@ -1,8 +1,18 @@
 <?php
 
+use App\Models\Board;
 use Illuminate\Foundation\Inspiring;
-use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\{Artisan, Schedule};
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+//* A board that hasn't been heard from for a while is offline: one that sleeps between
+//* reports never says when it stops, as it holds no MQTT connection to leave a last will
+Schedule::call(function () {
+	Board::where('is_online', true)
+		->where('last_active', '<', now()->subMinutes(Board::INACTIVE_AFTER_MINUTES))
+		->get()
+		->each(fn(Board $board) => $board->set_online(false));
+})->name('boards:inactive')->everyMinute();

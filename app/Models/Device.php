@@ -5,7 +5,6 @@ namespace App\Models;
 use App\Helpers\{Consts, Modes};
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\{BelongsTo, BelongsToMany, HasMany};
-use PhpMqtt\Client\Facades\MQTT;
 
 class Device extends Model
 {
@@ -137,28 +136,30 @@ class Device extends Model
 	/**
 	 * Save state fields and push them to the board over MQTT
 	 *
-	 * The board receives {"state": {...}} on "<channel>/<internal_id>" and applies it
-	 * to this device. Passive devices are never commanded, so they are left as they are.
+	 * Passive devices are never commanded, so they are left as they are.
 	 *
 	 * @param array<string, mixed> $state e.g. ['brightness' => 20]
 	 * @return void
 	 */
 	public function push_state(array $state): void
 	{
-		//* Setting a color ends the running effect: the light shows the color itself
+		$this->board->push_states([$this->internal_id => $this->save_command($state)->all()]);
+	}
+
+	/**
+	 * Save the state fields of a command, without pushing them to the board
+	 *
+	 * Setting a color also ends the running effect: the light shows the color itself.
+	 *
+	 * @param array<string, mixed> $state e.g. ['brightness' => 20]
+	 * @return \Illuminate\Support\Collection the saved state, converted to its types
+	 */
+	public function save_command(array $state)
+	{
 		if (isset($state['color']) && !isset($state['effect']) && $this->abilities->contains('id', Consts::ABILITY_EFFECT_MODE)) {
 			$state['effect'] = Modes::LIGHT_EFFECT_SOLID;
 		}
 
-		$state = $this->save_states($state);
-
-		$channel = $this->board->channel;
-
-		//* No channel until the board has announced itself with /iam
-		if (!$channel) {
-			return;
-		}
-
-		MQTT::publish("{$channel->channel}/{$this->internal_id}", json_encode(['state' => $state->all()]));
+		return $this->save_states($state);
 	}
 }

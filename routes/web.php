@@ -28,6 +28,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
 		Route::resource('homes', HomeController::class)->only(['show', 'edit', 'update']);
 		Route::resource('homes.rooms', RoomController::class)->only(['store', 'update', 'destroy'])->scoped();
 
+		//* Before /devices/{device:uuid}, which would take "state" for a uuid
+		Route::patch('/devices/state', [DeviceController::class, 'states'])->name('devices.states');
 		Route::patch('/devices/{device:uuid}', [DeviceController::class, 'update'])->name('devices.update');
 		Route::patch('/devices/{device:uuid}/state', [DeviceController::class, 'state'])->name('devices.state');
 	});

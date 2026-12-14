@@ -2,10 +2,11 @@
 
 namespace App\Http\Controllers;
 
-use App\Http\Requests\{UpdateDeviceRequest, UpdateDeviceStateRequest};
+use App\Http\Requests\{UpdateDeviceRequest, UpdateDeviceStateRequest, UpdateDevicesStateRequest};
 use App\Http\Resources\DeviceResource;
 use App\Models\Device;
 use Illuminate\Http\{JsonResponse, RedirectResponse};
+use Illuminate\Support\Collection;
 
 class DeviceController extends Controller
 {
@@ -49,6 +50,42 @@ class DeviceController extends Controller
 		//* push_state already updated the loaded states
 		return success([
 			'device'	=> DeviceResource::make($device)->resolve($request),
+		]);
+	}
+
+	/**
+	 * Change the state of several devices and push them to their boards
+	 *
+	 * Each board gets one message for all of its devices, so they switch together.
+	 *
+	 * @param UpdateDevicesStateRequest $request
+	 * @return JsonResponse
+	 */
+	public function states(UpdateDevicesStateRequest $request): JsonResponse
+	{
+		$devices = $request->devices();
+
+		//* No channel until the board has announced itself with /iam
+		$offline = $devices->reject(fn(Device $device) => $device->board->channel);
+		if ($offline->isNotEmpty()) {
+			$verb = $offline->count() === 1 ? 'is' : 'are';
+			return fail(['message' => $offline->pluck('name')->join(', ', ' and ') . " {$verb} offline."], 409);
+		}
+
+		try {
+			$devices->groupBy('board_id')->each(fn(Collection $board_devices) => $board_devices->first()->board->push_states(
+				$board_devices->mapWithKeys(fn(Device $device) => [
+					$device->internal_id => $device->save_command($request->validated("devices.{$device->uuid}"))->all(),
+				])->all()
+			));
+		} catch (\Throwable $th) {
+			report($th);
+			return fail(['message' => "Couldn't reach the devices. Try again."], 503);
+		}
+
+		//* save_command already updated the loaded states
+		return success([
+			'devices'	=> DeviceResource::collection($devices->values())->resolve($request),
 		]);
 	}
 }

@@ -4,9 +4,13 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\{BelongsTo, HasMany, HasOne};
+use PhpMqtt\Client\Facades\MQTT;
 
 class Board extends Model
 {
+	//* Minutes without a word from the board (/iam or an alive report) before it counts as offline
+	const INACTIVE_AFTER_MINUTES	= 60;
+
 	protected $fillable = [
 		'user_id',
 		'home_id',
@@ -91,6 +95,26 @@ class Board extends Model
 		}
 
 		return $channel;
+	}
+
+	/**
+	 * Push the state of some of its devices to the board over MQTT, in one message
+	 *
+	 * The board receives {"state": {"<internal_id>": {...}, ...}} on "<channel>" and
+	 * applies every device's state at once, so devices changed together switch together.
+	 *
+	 * @param array<int|string, array<string, mixed>> $states keyed by the devices' internal_id
+	 * @return void
+	 */
+	public function push_states(array $states): void
+	{
+		//* No channel until the board has announced itself with /iam
+		if (!$this->channel) {
+			return;
+		}
+
+		//* An object even when the ids would make a list
+		MQTT::publish($this->channel->channel, json_encode(['state' => (object) $states]));
 	}
 
 	/**

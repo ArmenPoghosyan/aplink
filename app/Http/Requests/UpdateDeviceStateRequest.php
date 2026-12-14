@@ -26,23 +26,33 @@ class UpdateDeviceStateRequest extends FormRequest
 	 */
 	public function rules(): array
 	{
-		/** @var Device */
-		$device = $this->route('device');
+		return self::state_rules($this->route('device'), 'state');
+	}
+
+	/**
+	 * The rules for a state change of the device, found at $key in the request
+	 *
+	 * @param Device $device
+	 * @param string $key e.g. "state"
+	 * @return array<string, array<mixed>>
+	 */
+	public static function state_rules(Device $device, string $key): array
+	{
 		$fields	= $device->abilities->mapWithKeys(fn(Ability $ability) => [
 			$ability->id => Ability::get_ability_field($ability->id),
 		]);
 
 		//* Only the fields of the device's own abilities are accepted
 		$rules = [
-			'state'	=> ['required', 'array:' . $fields->implode(',')],
+			$key	=> ['required', 'array:' . $fields->implode(',')],
 		];
 
 		foreach ($fields as $ability_id => $field) {
-			$rules["state.{$field}"] = ['sometimes', ...Ability::get_rules($ability_id)];
+			$rules["{$key}.{$field}"] = ['sometimes', ...Ability::get_rules($ability_id)];
 
 			//* A mode takes only the settings the board supports (all of them until it has said)
 			if ($settings = config("modes.{$field}")) {
-				$rules["state.{$field}"][] = Rule::in($device->modes[$field] ?? array_keys($settings));
+				$rules["{$key}.{$field}"][] = Rule::in($device->modes[$field] ?? array_keys($settings));
 			}
 		}
 

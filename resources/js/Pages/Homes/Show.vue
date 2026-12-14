@@ -36,7 +36,7 @@ const props = defineProps({
     },
 });
 
-const { devices, set_state } = use_device_control(() => props.devices);
+const { devices, set_state, set_states } = use_device_control(() => props.devices);
 
 // States also change from Google Assistant, so keep them fresh
 usePoll(10000, { only: ['devices'] });
@@ -148,11 +148,12 @@ const sections = computed(() => {
     return [{ key: 'all', title: 'All devices', icon: 'sym_r_grid_view', tone: 'cyan', devices: list }];
 });
 
-const set_section = (section, on) => {
-    for (const device of switchable(section.devices)) {
-        set_state(device.uuid, { [find_control(device, props.abilities, 'toggle').field]: on });
-    }
-};
+const set_section = (section, on) =>
+    set_states(
+        Object.fromEntries(
+            switchable(section.devices).map((device) => [device.uuid, { [find_control(device, props.abilities, 'toggle').field]: on }]),
+        ),
+    );
 
 const devices_on = computed(() => count_on(devices.value));
 

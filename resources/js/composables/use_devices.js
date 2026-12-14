@@ -158,45 +158,75 @@ export function use_device_control(source) {
 
     const find = (uuid) => devices.value.find((device) => device.uuid === uuid);
 
-    const set_state = async (uuid, changes) => {
-        const device = find(uuid);
+    // Shows { uuid: changes } at once and sends it with send(), which resolves to
+    // { uuid: state } as the server saved it
+    const apply = async (changes_by_uuid, send) => {
+        const sent = Object.entries(changes_by_uuid).flatMap(([uuid, changes]) => {
+            const device = find(uuid);
 
-        if (!device) {
+            if (!device) {
+                return [];
+            }
+
+            const previous = { ...device.state };
+            const entry = pending.get(uuid) ?? { state: {}, request: 0 };
+            const request = ++entry.request;
+
+            Object.assign(entry.state, changes);
+            pending.set(uuid, entry);
+            device.state = { ...device.state, ...changes };
+
+            // Only the newest request of a device decides what ends up on screen
+            return [{ uuid, name: device.name, previous, is_latest: () => request === entry.request }];
+        });
+
+        if (!sent.length) {
             return;
         }
 
-        const previous = { ...device.state };
-        const entry = pending.get(uuid) ?? { state: {}, request: 0 };
-        const request = ++entry.request;
-
-        Object.assign(entry.state, changes);
-        pending.set(uuid, entry);
-        device.state = { ...device.state, ...changes };
-
-        // Only the newest request of a device decides what ends up on screen
-        const is_latest = () => request === entry.request;
-
         try {
-            const { data } = await axios.patch(route('devices.state', uuid), { state: changes });
+            const states = await send();
 
-            if (is_latest() && find(uuid)) {
-                find(uuid).state = data.device.state;
+            for (const { uuid, is_latest } of sent) {
+                if (is_latest() && find(uuid) && states[uuid]) {
+                    find(uuid).state = states[uuid];
+                }
             }
         } catch (error) {
-            if (is_latest() && find(uuid)) {
-                find(uuid).state = previous;
+            for (const { uuid, previous, is_latest } of sent) {
+                if (is_latest() && find(uuid)) {
+                    find(uuid).state = previous;
+                }
             }
 
             Notify.create({
                 type: 'negative',
-                message: error.response?.data?.message ?? `Couldn't update ${device.name}.`,
+                message: error.response?.data?.message ?? `Couldn't update ${sent.map(({ name }) => name).join(', ')}.`,
             });
         } finally {
-            if (is_latest()) {
-                pending.delete(uuid);
+            for (const { uuid, is_latest } of sent) {
+                if (is_latest()) {
+                    pending.delete(uuid);
+                }
             }
         }
     };
 
-    return { devices, set_state };
+    const set_state = (uuid, changes) =>
+        apply({ [uuid]: changes }, async () => {
+            const { data } = await axios.patch(route('devices.state', uuid), { state: changes });
+
+            return { [uuid]: data.device.state };
+        });
+
+    // Several devices in one request: each board gets one message for all of
+    // its devices, so they switch together
+    const set_states = (changes_by_uuid) =>
+        apply(changes_by_uuid, async () => {
+            const { data } = await axios.patch(route('devices.states'), { devices: changes_by_uuid });
+
+            return Object.fromEntries(data.devices.map((device) => [device.uuid, device.state]));
+        });
+
+    return { devices, set_state, set_states };
 }
