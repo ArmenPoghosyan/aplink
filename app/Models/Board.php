@@ -103,11 +103,13 @@ class Board extends Model
 	/**
 	 * Give the board a new broker login for its channel
 	 *
-	 * The broker's dynamic security plugin keeps one client per board, named by
-	 * the board's uuid. Each call sets a new password, and the channel as the only
-	 * client id the login is accepted with. Its role lets it subscribe to its
-	 * client id and publish to alive/, online/ and offline/ under it: its own
-	 * channel and no other.
+	 * The broker's dynamic security plugin keeps one client per board, and one
+	 * role, both named by the board's uuid. Each call sets a new password, the
+	 * channel as the only client id the login is accepted with, and the role's
+	 * topics for the new channel: subscribe to it, publish to alive/, online/,
+	 * offline/ and report/ under it. Its own channel and no other.
+	 *
+	 * The topics are written out: Mosquitto before 2.1 has no %c pattern in these ACLs.
 	 *
 	 * @param string $channel
 	 * @return string the password
@@ -117,21 +119,32 @@ class Board extends Model
 	{
 		$password = Str::random(40);
 
-		$responses = collect(DynamicSecurity::run([
+		$commands = [
 			//* Fails once the client exists: the two commands after it update it then
-			[
-				'command'	=> 'createClient',
-				'username'	=> $this->uuid,
-				'password'	=> $password,
-				'clientid'	=> $channel,
-				'roles'		=> [['rolename' => DynamicSecurity::BOARD_ROLE]],
-			],
+			['command' => 'createClient',		'username' => $this->uuid, 'password' => $password, 'clientid' => $channel],
 			['command' => 'setClientPassword',	'username' => $this->uuid, 'password' => $password],
 			['command' => 'setClientId',		'username' => $this->uuid, 'clientid' => $channel],
-		]));
 
-		$updated = $responses->whereIn('command', ['setClientPassword', 'setClientId'])->whereNull('error');
-		if ($updated->count() !== 2) {
+			//* The role is made again for the new channel. Deleting it fails on the first call
+			['command' => 'deleteRole',			'rolename' => $this->uuid],
+			['command' => 'createRole',			'rolename' => $this->uuid],
+			['command' => 'addRoleACL',			'rolename' => $this->uuid, 'acltype' => 'subscribeLiteral', 'topic' => $channel, 'allow' => true],
+			...array_map(fn(string $event) => [
+				'command'	=> 'addRoleACL',
+				'rolename'	=> $this->uuid,
+				'acltype'	=> 'publishClientSend',
+				'topic'		=> "{$event}/{$channel}",
+				'allow'		=> true,
+			], ['alive', 'online', 'offline', 'report']),
+			['command' => 'addClientRole',		'username' => $this->uuid, 'rolename' => $this->uuid],
+		];
+
+		//* Every other command must succeed
+		$may_fail	= ['createClient', 'deleteRole'];
+		$required	= collect($commands)->whereNotIn('command', $may_fail)->count();
+		$responses	= collect(DynamicSecurity::run($commands));
+
+		if ($responses->whereNotIn('command', $may_fail)->whereNull('error')->count() !== $required) {
 			throw new RuntimeException("The MQTT broker refused the login of board {$this->uuid}: " . $responses->toJson());
 		}
 
