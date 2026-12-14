@@ -58,12 +58,21 @@ class DeviceAPIController extends Controller
 			]
 		);
 
+		//* The certificate is the board's identity: one pasted into a second board would make
+		//* the two share this board's devices and channel, each /iam cutting the other off
+		if ($board->mac_address !== $board_details['mac_address']) {
+			return fail(['message' => 'Invalid certificate'], 409);
+		}
+
 		//* The board is alive, trusted or not
 		$board->set_online(true);
 
 		if ($board->is_trusted) {
 			//* Generate the communication channel
 			$board_channel	= $board->generate_channel(BoardChannel::TYPE_MQTT);
+
+			//* The broker login that goes with it: the board's uuid, accepted only with the channel as client id
+			$mqtt_password	= $board->issue_mqtt_password($board_channel->channel);
 
 			//* State array to send back to board
 			$current_state	= [];
@@ -105,6 +114,10 @@ class DeviceAPIController extends Controller
 			return success([
 				'state'		=> $current_state,
 				'channel'	=> $board_channel->channel,
+				'mqtt'		=> [
+					'username'	=> $board->uuid,
+					'password'	=> $mqtt_password,
+				],
 			]);
 		}
 

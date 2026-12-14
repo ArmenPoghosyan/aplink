@@ -2,7 +2,7 @@
 
 namespace App\Console\Commands;
 
-use App\Models\Board;
+use App\Models\{Board, User};
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -16,7 +16,7 @@ use PhpMqtt\Client\Facades\MQTT;
  * a second TLS session (HTTPS) next to that one.
  */
 #[Signature('mqtt:listen')]
-#[Description('Listen to the boards over MQTT: their alive reports and online status')]
+#[Description('Listen to the boards over MQTT: their alive reports, online status and device reports')]
 class MqttListen extends Command
 {
 	/**
@@ -37,7 +37,46 @@ class MqttListen extends Command
 		//* last will) about 20 seconds after the connection is lost: power or network gone
 		$mqtt->subscribe('offline/+', fn(string $topic) => $this->board($topic)?->set_online(false));
 
+		//* A device's state, at the interval the firmware set for it (a sensor's readings)
+		$mqtt->subscribe('report/+', fn(string $topic, string $message) => $this->report($topic, $message));
+
 		$mqtt->loop(true);
+	}
+
+	/**
+	 * Keep the state a board reported: {"state": {"<internal_id>": {"temperature": 21.5, ...}}}
+	 *
+	 * Only a passive or reportable device's state is taken: the server changes the
+	 * others, and keeps their state itself. A report also proves the board online.
+	 *
+	 * @param string $topic
+	 * @param string $message
+	 * @return void
+	 */
+	private function report(string $topic, string $message): void
+	{
+		$board = $this->board($topic);
+		$states = json_decode($message, true)['state'] ?? null;
+
+		if (!$board || !is_array($states)) {
+			return;
+		}
+
+		$board->set_online(true);
+
+		$devices = $board->devices()
+			->whereIn('internal_id', array_keys($states))
+			->where(fn($query) => $query->where('is_passive', true)->orWhere('is_reportable', true))
+			->get();
+
+		foreach ($devices as $device) {
+			if (is_array($states[$device->internal_id])) {
+				$device->save_states($states[$device->internal_id]);
+			}
+		}
+
+		//* save_states() writes with one query, which fires no model events
+		User::forget_cached_devices($board->user_id);
 	}
 
 	/**

@@ -2,9 +2,12 @@
 
 namespace App\Models;
 
+use App\Services\DynamicSecurity;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\{BelongsTo, HasMany, HasOne};
+use Illuminate\Support\Str;
 use PhpMqtt\Client\Facades\MQTT;
+use RuntimeException;
 
 class Board extends Model
 {
@@ -95,6 +98,44 @@ class Board extends Model
 		}
 
 		return $channel;
+	}
+
+	/**
+	 * Give the board a new broker login for its channel
+	 *
+	 * The broker's dynamic security plugin keeps one client per board, named by
+	 * the board's uuid. Each call sets a new password, and the channel as the only
+	 * client id the login is accepted with. Its role lets it subscribe to its
+	 * client id and publish to alive/, online/ and offline/ under it: its own
+	 * channel and no other.
+	 *
+	 * @param string $channel
+	 * @return string the password
+	 * @throws RuntimeException when the broker did not take it
+	 */
+	public function issue_mqtt_password(string $channel): string
+	{
+		$password = Str::random(40);
+
+		$responses = collect(DynamicSecurity::run([
+			//* Fails once the client exists: the two commands after it update it then
+			[
+				'command'	=> 'createClient',
+				'username'	=> $this->uuid,
+				'password'	=> $password,
+				'clientid'	=> $channel,
+				'roles'		=> [['rolename' => DynamicSecurity::BOARD_ROLE]],
+			],
+			['command' => 'setClientPassword',	'username' => $this->uuid, 'password' => $password],
+			['command' => 'setClientId',		'username' => $this->uuid, 'clientid' => $channel],
+		]));
+
+		$updated = $responses->whereIn('command', ['setClientPassword', 'setClientId'])->whereNull('error');
+		if ($updated->count() !== 2) {
+			throw new RuntimeException("The MQTT broker refused the login of board {$this->uuid}: " . $responses->toJson());
+		}
+
+		return $password;
 	}
 
 	/**
