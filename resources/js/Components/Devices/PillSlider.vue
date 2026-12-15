@@ -34,6 +34,11 @@ const props = defineProps({
         type: String,
         default: '',
     },
+    // Shorter, to leave room for other controls under it
+    compact: {
+        type: Boolean,
+        default: false,
+    },
 });
 
 const emit = defineEmits(['update:modelValue', 'change']);
@@ -140,6 +145,7 @@ onBeforeUnmount(() => clearTimeout(keyboard_timer));
             'pill-slider--active': active,
             'pill-slider--dragging': dragging,
             'pill-slider--disabled': disabled,
+            'pill-slider--compact': compact,
         }"
         role="slider"
         :aria-label="label"
@@ -179,6 +185,11 @@ onBeforeUnmount(() => clearTimeout(keyboard_timer));
     touch-action: none;
     -webkit-tap-highlight-color: transparent;
     transition: box-shadow 0.3s ease;
+}
+
+.pill-slider--compact {
+    height: min(30vh, 240px);
+    min-height: 180px;
 }
 
 .pill-slider--active {

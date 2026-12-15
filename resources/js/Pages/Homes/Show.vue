@@ -66,17 +66,24 @@ const sections = computed(() => {
 
 const room_nav = computed(() => sections.value.filter((section) => section.name));
 
-// A section's devices that are on and can be switched off right now
-const switched_on = (section) =>
-    section.devices.filter(
-        (device) => can_control(device) && find_control(device, props.abilities, 'toggle') && is_on(device, props.abilities),
-    );
+// A section's devices that can be switched on and off right now
+const switchable = (section) =>
+    section.devices.filter((device) => can_control(device) && find_control(device, props.abilities, 'toggle'));
 
-// Each board gets one message for all of its devices, so they switch off together
-const turn_off = (section) =>
+// Whether "Turn on all" and "Turn off all" would each change something
+const can_switch_all = (section, on) => {
+    const devices = switchable(section);
+
+    return devices.length > 1 && devices.some((device) => is_on(device, props.abilities) !== on);
+};
+
+// Each board gets one message for all of its devices, so they switch together
+const switch_all = (section, on) =>
     set_states(
         Object.fromEntries(
-            switched_on(section).map((device) => [device.uuid, { [find_control(device, props.abilities, 'toggle').field]: false }]),
+            switchable(section)
+                .filter((device) => is_on(device, props.abilities) !== on)
+                .map((device) => [device.uuid, { [find_control(device, props.abilities, 'toggle').field]: on }]),
         ),
     );
 
@@ -135,17 +142,30 @@ const open_device = (device) => {
                 <section v-for="section in sections" :id="section.key" :key="section.key" class="room-section">
                     <header v-if="section.name" class="room-section__header">
                         <h2 class="room-section__title ellipsis">{{ section.name }}</h2>
-                        <q-btn
-                            v-if="switched_on(section).length > 1"
-                            flat
-                            rounded
-                            no-caps
-                            dense
-                            padding="4px 12px"
-                            icon="sym_r_power_settings_new"
-                            label="Turn off all"
-                            @click="turn_off(section)"
-                        />
+                        <div class="row no-wrap" style="gap: 4px">
+                            <q-btn
+                                v-if="can_switch_all(section, true)"
+                                flat
+                                rounded
+                                no-caps
+                                dense
+                                padding="4px 12px"
+                                icon="sym_r_toggle_on"
+                                label="Turn on all"
+                                @click="switch_all(section, true)"
+                            />
+                            <q-btn
+                                v-if="can_switch_all(section, false)"
+                                flat
+                                rounded
+                                no-caps
+                                dense
+                                padding="4px 12px"
+                                icon="sym_r_toggle_off"
+                                label="Turn off all"
+                                @click="switch_all(section, false)"
+                            />
+                        </div>
                     </header>
 
                     <div v-if="section.devices.length" class="device-grid">
