@@ -358,6 +358,13 @@ const held_style = computed(() => ({
     }
 }
 
+/* A device left alone on the last row of a phone takes the whole row */
+@media (max-width: 599.98px) {
+    .device-slot:last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+    }
+}
+
 /* Moving devices: the others slide out of the way of the held one, whose
    place stays empty until it's let go */
 .devices-page--moving {
