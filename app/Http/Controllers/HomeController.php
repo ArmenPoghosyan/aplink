@@ -2,11 +2,11 @@
 
 namespace App\Http\Controllers;
 
+use App\Helpers\DeviceCatalog;
 use App\Http\Requests\SaveHomeRequest;
 use App\Http\Resources\DeviceResource;
 use App\Models\{Device, Home, User};
 use Illuminate\Http\{RedirectResponse, Request};
-use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\{DB, Gate};
 use Inertia\{Inertia, Response};
 
@@ -79,13 +79,12 @@ class HomeController extends Controller
 
 		return Inertia::render('Homes/Show', [
 			'home'			=> $this->home_props($request, $home),
-			'homes'			=> $request->user()->homes()->orderBy('homes.name')->get(['homes.id', 'homes.name']),
 			'rooms'			=> fn() => $home->rooms()->orderBy('name')->get(['id', 'name']),
 			'devices'		=> fn() => DeviceResource::collection(
 				$home->devices()->with('abilities', 'states', 'board.channel')->orderBy('devices.name')->get()
 			)->resolve($request),
-			'device_types'	=> $this->device_types(),
-			'abilities'		=> $this->abilities(),
+			'device_types'	=> DeviceCatalog::types(),
+			'abilities'		=> DeviceCatalog::abilities(),
 		]);
 	}
 
@@ -109,7 +108,7 @@ class HomeController extends Controller
 				'type'		=> $device->type,
 				'room_id'	=> $device->room_id,
 			]),
-			'device_types'	=> $this->device_types(),
+			'device_types'	=> DeviceCatalog::types(),
 		]);
 	}
 
@@ -141,38 +140,5 @@ class HomeController extends Controller
 			'name'			=> $home->name,
 			'can_manage'	=> $request->user()->can('update', $home),
 		];
-	}
-
-	/**
-	 * Get how each device type is shown, keyed by the type
-	 *
-	 * @return array<int, array{name: string, group: string, icon: string, tone: string}>
-	 */
-	private function device_types(): array
-	{
-		return array_map(fn($type) => Arr::only($type, ['name', 'group', 'icon', 'tone']), config('device.types', []));
-	}
-
-	/**
-	 * Get how each ability is controlled, keyed by its state field
-	 *
-	 * A mode ability also gets its settings, in order, to pick from.
-	 *
-	 * @return array<string, array{type: string, min?: int, max?: int, control: array, options?: array}>
-	 */
-	private function abilities(): array
-	{
-		return collect(config('device.abilities', []))
-			->mapWithKeys(function ($ability) {
-				$control	= Arr::only($ability, ['type', 'min', 'max', 'control']);
-				$settings	= config("modes.{$ability['field']}");
-
-				if ($settings) {
-					$control['options'] = collect($settings)->map(fn($label, $value) => compact('value', 'label'))->values()->all();
-				}
-
-				return [$ability['field'] => $control];
-			})
-			->all();
 	}
 }

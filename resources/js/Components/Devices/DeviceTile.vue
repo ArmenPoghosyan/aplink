@@ -1,13 +1,16 @@
 <script setup>
-// Google Home style tile. The icon switches the device on and off, the rest of
-// the tile opens its controls, and a sideways drag sets the slider level
-// (e.g. brightness) right on the tile.
+// A device as a wide tile. Tapping a device that switches turns it on or off,
+// its arrow opens all of its controls, and a sideways drag sets its slider
+// level (e.g. brightness), shown as a fill. Any other device opens its
+// controls when tapped.
 import { computed, ref } from 'vue';
 import {
     can_control,
+    device_readings,
     find_control,
     is_active,
     is_on,
+    reading_text,
     slider_changes,
     status_text,
     tone_style,
@@ -26,11 +29,6 @@ const props = defineProps({
         type: Object,
         default: () => ({ name: 'Device', icon: 'sym_r_devices', tone: 'cyan' }),
     },
-    // Shown under the name, e.g. the room when all devices are listed together
-    caption: {
-        type: String,
-        default: '',
-    },
 });
 
 const emit = defineEmits(['open', 'set-state']);
@@ -40,46 +38,56 @@ const tile = ref(null);
 const toggle = computed(() => find_control(props.device, props.abilities, 'toggle'));
 const slider = computed(() => find_control(props.device, props.abilities, 'slider'));
 const controllable = computed(() => can_control(props.device));
+const switchable = computed(() => Boolean(toggle.value) && controllable.value);
+const on = computed(() => is_on(props.device, props.abilities));
 const active = computed(() => props.device.is_online && is_active(props.device, props.abilities));
+
+// A device that only measures, like a sensor, is tinted while it reports
+const readings = computed(() => (props.device.is_online ? device_readings(props.device, props.abilities) : []));
+const reporting = computed(() => !toggle.value && readings.value.length > 0);
 
 // The slider level while it's being dragged across the tile
 const drag_value = ref(null);
 
-const slider_value = computed(() => {
-    if (drag_value.value !== null) {
-        return drag_value.value;
-    }
-
-    return active.value ? Number(props.device.state[slider.value.field] ?? slider.value.max) : slider.value.min;
-});
-
-const level = computed(() => {
+// How much of the tile the fill covers, in percent: all of it for an active
+// device without a slider
+const fill = computed(() => {
     if (!slider.value) {
-        return 0;
+        return active.value ? 100 : 0;
     }
 
     const { min = 0, max = 100 } = slider.value;
+    const value = drag_value.value ?? (active.value ? Number(props.device.state[slider.value.field] ?? max) : min);
 
-    return ((slider_value.value - min) / (max - min)) * 100;
+    return ((value - min) / (max - min)) * 100;
 });
 
 const status = computed(() => {
+    const unit = slider.value?.control.unit ?? '';
+
     if (drag_value.value !== null) {
-        return `${drag_value.value}${slider.value.control.unit ?? ''}`;
+        return `${drag_value.value}${unit}`;
     }
 
-    return [status_text(props.device, props.abilities), props.caption].filter(Boolean).join(' · ');
+    if (reporting.value) {
+        return readings.value.map(reading_text).join(' · ');
+    }
+
+    // "On · 70%" for a dimmed device
+    if (on.value && slider.value && props.device.state[slider.value.field] !== undefined) {
+        return `On · ${props.device.state[slider.value.field]}${unit}`;
+    }
+
+    return status_text(props.device, props.abilities) || props.device_type.name;
 });
 
-const toggle_label = computed(() => `Turn ${props.device.name} ${is_on(props.device, props.abilities) ? 'off' : 'on'}`);
-
-const on_icon_click = () => {
-    if (toggle.value && controllable.value) {
-        emit('set-state', { [toggle.value.field]: !is_on(props.device, props.abilities) });
-    } else {
-        emit('open');
+const main_label = computed(() => {
+    if (switchable.value) {
+        return `${props.device.name}, ${status.value}. Turn ${on.value ? 'off' : 'on'}`;
     }
-};
+
+    return `${props.device.name}, ${status.value}. Open controls`;
+});
 
 // Sideways drag. Vertical movement is left to the page so it still scrolls.
 let gesture = null;
@@ -94,7 +102,8 @@ const on_pointerdown = (event) => {
         x: event.clientX,
         y: event.clientY,
         width: tile.value.offsetWidth,
-        start: slider_value.value,
+        // From the current level, or from the bottom when the device is off
+        start: active.value ? Number(props.device.state[slider.value.field] ?? slider.value.max) : (slider.value.min ?? 0),
         dragging: false,
     };
 };
@@ -123,7 +132,7 @@ const on_pointermove = (event) => {
 
 const on_pointerup = () => {
     if (gesture?.dragging) {
-        // The click that follows the drag shouldn't open the controls
+        // The click that follows the drag shouldn't switch the device
         suppress_click = true;
         setTimeout(() => (suppress_click = false));
 
@@ -139,8 +148,14 @@ const on_pointercancel = () => {
     drag_value.value = null;
 };
 
-const on_click = () => {
-    if (!suppress_click) {
+const on_main_click = () => {
+    if (suppress_click) {
+        return;
+    }
+
+    if (switchable.value) {
+        emit('set-state', { [toggle.value.field]: !on.value });
+    } else {
         emit('open');
     }
 };
@@ -154,44 +169,43 @@ const on_click = () => {
             `tone-${device_type.tone ?? 'cyan'}`,
             {
                 'device-tile--active': active,
+                'device-tile--reporting': reporting,
                 'device-tile--dragging': drag_value !== null,
                 'device-tile--offline': !device.is_online,
             },
         ]"
         :style="tone_style(device, abilities)"
-        role="button"
-        tabindex="0"
-        :aria-label="`${device.name}, ${status}. Open controls`"
-        @click="on_click"
-        @keydown.enter.self="emit('open')"
-        @keydown.space.self.prevent="emit('open')"
         @pointerdown="on_pointerdown"
         @pointermove="on_pointermove"
         @pointerup="on_pointerup"
         @pointercancel="on_pointercancel"
     >
-        <div
-            v-if="slider && (active || drag_value !== null)"
-            class="device-tile__level"
-            :style="{ width: `${level}%` }"
-        />
+        <div v-if="active || drag_value !== null" class="device-tile__fill" :style="{ width: `${fill}%` }" />
 
         <button
             type="button"
-            class="device-tile__icon"
-            :aria-label="toggle && controllable ? toggle_label : `Open ${device.name}`"
-            @click.stop="on_icon_click"
-            @pointerdown.stop
+            class="device-tile__main"
+            :aria-label="main_label"
+            :aria-pressed="switchable ? on : undefined"
+            @click="on_main_click"
         >
-            <q-icon :name="device_type.icon" size="24px" />
+            <q-icon :name="device_type.icon" size="28px" class="device-tile__icon" />
+            <span class="device-tile__text">
+                <span class="device-tile__name ellipsis">{{ device.name }}</span>
+                <span class="device-tile__status ellipsis">{{ status }}</span>
+            </span>
         </button>
 
-        <div class="device-tile__text">
-            <div class="device-tile__name ellipsis">{{ device.name }}</div>
-            <div class="device-tile__status ellipsis">{{ status || device_type.name }}</div>
-        </div>
-
-        <q-icon v-if="!device.is_online" name="sym_r_cloud_off" size="18px" class="device-tile__badge" />
+        <button
+            v-if="switchable"
+            type="button"
+            class="device-tile__more"
+            :aria-label="`Open ${device.name} controls`"
+            @click="emit('open')"
+            @pointerdown.stop
+        >
+            <q-icon name="sym_r_expand_more" size="24px" />
+        </button>
     </div>
 </template>
 
@@ -200,117 +214,129 @@ const on_click = () => {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 14px;
-    min-height: 84px;
-    padding: 16px 16px 16px 14px;
-    border-radius: 24px;
+    min-height: 96px;
+    border-radius: 36px;
     background: var(--md-tile);
     color: var(--md-on-surface);
-    box-shadow: var(--md-tile-shadow);
     overflow: hidden;
-    cursor: pointer;
     user-select: none;
     touch-action: pan-y;
     -webkit-tap-highlight-color: transparent;
     transition:
         background-color 0.25s ease,
-        box-shadow 0.25s ease,
+        color 0.25s ease,
         transform 0.15s cubic-bezier(0.2, 0, 0, 1);
 }
 
-.device-tile:hover {
-    box-shadow:
-        var(--md-tile-shadow),
-        0 6px 20px -8px rgba(0, 40, 60, 0.18);
-}
-
-.device-tile:focus-visible {
-    outline: 3px solid var(--md-primary);
-    outline-offset: 2px;
-}
-
 .device-tile:active:not(.device-tile--dragging) {
-    transform: scale(0.97);
+    transform: scale(0.98);
 }
 
+/* On: a dimmer tint, filled up to the slider level */
 .device-tile--active {
+    background: color-mix(in srgb, var(--tone-container) 45%, var(--md-tile));
+    color: var(--tone-on-container);
+}
+
+.device-tile--reporting {
     background: var(--tone-container);
     color: var(--tone-on-container);
-    box-shadow: 0 12px 28px -14px var(--tone-solid);
 }
 
-.device-tile--offline {
-    opacity: 0.55;
-}
-
-.device-tile__level {
+.device-tile__fill {
     position: absolute;
     inset: 0 auto 0 0;
-    background: color-mix(in srgb, var(--tone-solid) 26%, transparent);
+    background: var(--tone-container);
     transition: width 0.25s cubic-bezier(0.2, 0, 0, 1);
     pointer-events: none;
 }
 
-.device-tile--dragging .device-tile__level {
+.device-tile--dragging .device-tile__fill {
     transition: none;
 }
 
-.device-tile__icon {
+.device-tile__main {
     position: relative;
-    flex: none;
-    width: 48px;
-    height: 48px;
+    flex: 1;
+    min-width: 0;
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 0 12px 0 24px;
     border: 0;
-    border-radius: 50%;
-    display: grid;
-    place-items: center;
-    background: var(--md-surface-container-high);
-    color: var(--md-on-surface-variant);
+    border-radius: inherit;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
     cursor: pointer;
-    transition:
-        background-color 0.25s ease,
-        color 0.25s ease,
-        box-shadow 0.25s ease;
 }
 
-.device-tile__icon:hover {
-    box-shadow: 0 0 0 6px color-mix(in srgb, var(--md-on-surface) 6%, transparent);
+.device-tile__main:hover {
+    background: color-mix(in srgb, currentColor 6%, transparent);
 }
 
-.device-tile__icon:focus-visible {
+.device-tile__main:focus-visible {
     outline: 3px solid var(--md-primary);
-    outline-offset: 2px;
+    outline-offset: -3px;
 }
 
-.device-tile--active .device-tile__icon {
-    background: var(--tone-solid);
-    color: var(--tone-on-solid);
-    box-shadow: 0 0 18px -2px color-mix(in srgb, var(--tone-solid) 70%, transparent);
+.device-tile__icon {
+    flex: none;
+}
+
+.device-tile--active .device-tile__icon,
+.device-tile--reporting .device-tile__icon {
+    color: var(--tone-solid);
 }
 
 .device-tile__text {
-    position: relative;
+    display: flex;
+    flex-direction: column;
     min-width: 0;
-    flex: 1;
 }
 
 .device-tile__name {
     font-size: 16px;
-    font-weight: 700;
-    line-height: 1.25;
+    font-weight: 500;
+    line-height: 1.3;
 }
 
 .device-tile__status {
     margin-top: 2px;
-    font-size: 13px;
+    font-size: 14px;
     font-weight: 500;
     line-height: 1.3;
-    opacity: 0.75;
+    opacity: 0.8;
 }
 
-.device-tile__badge {
+.device-tile--offline .device-tile__main {
+    opacity: 0.45;
+}
+
+.device-tile__more {
     position: relative;
     flex: none;
-    opacity: 0.7;
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    margin-right: 20px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--md-surface);
+    color: var(--md-on-surface);
+    cursor: pointer;
+    transition: box-shadow 0.2s ease;
+}
+
+.device-tile__more:hover {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--md-surface) 50%, transparent);
+}
+
+.device-tile__more:focus-visible {
+    outline: 3px solid var(--md-primary);
+    outline-offset: 2px;
 }
 </style>

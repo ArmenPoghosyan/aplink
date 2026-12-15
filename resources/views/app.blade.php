@@ -3,14 +3,14 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-        <meta name="theme-color" content="#f4f8f9" media="(prefers-color-scheme: light)">
-        <meta name="theme-color" content="#0d1416" media="(prefers-color-scheme: dark)">
+        <meta name="theme-color" content="#f0f4f9" media="(prefers-color-scheme: light)">
+        <meta name="theme-color" content="#28292a" media="(prefers-color-scheme: dark)">
 
         <title inertia>{{ config('app.name', 'Laravel') }}</title>
 
         <!-- Fonts -->
         <link rel="preconnect" href="https://fonts.bunny.net">
-        <link href="https://fonts.bunny.net/css?family=figtree:400,500,600,700,800&display=swap" rel="stylesheet" />
+        <link href="https://fonts.bunny.net/css?family=google-sans-flex:400,500,600,700&display=swap" rel="stylesheet" />
 
         <!-- Scripts -->
         @routes

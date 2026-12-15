@@ -31,9 +31,12 @@ class DeviceResource extends JsonResource
 			'name'			=> $this->name,
 			'type'			=> $this->type,
 			'room_id'		=> $this->room_id,
+			//* The room's name, for lists across homes like the boards page
+			'room'			=> $this->whenLoaded('room', fn() => $this->room?->name),
 			'is_passive'	=> $this->is_passive,
-			//* No channel until the board has announced itself with /iam
-			'is_online'		=> $this->board->channel !== null,
+			//* No channel until the board has announced itself with /iam, and mqtt:listen
+			//* follows its connection from then on
+			'is_online'		=> $this->board->channel !== null && $this->board->is_online,
 			'abilities'		=> $abilities,
 			//* The settings its mode abilities support, as the board reported them: {"effect": [1, 2, ...]}
 			'modes'			=> (object) ($this->modes ?? []),
@@ -47,8 +50,8 @@ class DeviceResource extends JsonResource
 				'hw_version'	=> $this->board->hw_version,
 				'sw_version'	=> $this->board->sw_version,
 				'mac_address'	=> $this->board->mac_address,
-				//* Every /iam renews the channel
-				'connected_at'	=> $this->board->channel?->updated_at?->toIso8601String(),
+				//* The last word from the board: /iam, an alive message or a report
+				'last_active'	=> $this->board->last_active?->toIso8601String(),
 			],
 		];
 	}

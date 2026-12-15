@@ -34,6 +34,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
 		Route::patch('/devices/{device:uuid}', [DeviceController::class, 'update'])->name('devices.update');
 		Route::patch('/devices/{device:uuid}/state', [DeviceController::class, 'state'])->name('devices.state');
 
+		Route::get('/boards', [BoardController::class, 'index'])->name('boards.index');
 		Route::post('/boards/{board:uuid}/ping', [BoardController::class, 'ping'])->name('boards.ping');
 		Route::post('/boards/{board:uuid}/status', [BoardController::class, 'status'])->name('boards.status');
 		Route::post('/boards/{board:uuid}/restart', [BoardController::class, 'restart'])->name('boards.restart');

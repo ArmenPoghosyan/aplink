@@ -3,8 +3,8 @@
 // (name and room) for the people who manage the home. Full screen on phones.
 import { computed, reactive, ref, watch } from 'vue';
 import { useForm } from '@inertiajs/vue3';
-import axios from 'axios';
 import { copyToClipboard, useQuasar } from 'quasar';
+import BoardCommands from '@/Components/Boards/BoardCommands.vue';
 import ColorSwatches from '@/Components/Devices/ColorSwatches.vue';
 import ModePicker from '@/Components/Devices/ModePicker.vue';
 import PillSlider from '@/Components/Devices/PillSlider.vue';
@@ -14,11 +14,13 @@ import {
     find_control,
     is_active,
     is_on,
+    last_seen_text,
     mode_options,
     slider_changes,
     status_text,
     tone_style,
 } from '@/composables/use_devices';
+import { time_ago } from '@/composables/use_time';
 
 const props = defineProps({
     modelValue: {
@@ -100,7 +102,10 @@ const headline_label = computed(() => {
 
 const notice = computed(() => {
     if (!props.device.is_online) {
-        return { icon: 'sym_r_cloud_off', text: "This device hasn't connected yet, so it can't be controlled." };
+        return {
+            icon: 'sym_r_wifi_off',
+            text: `${last_seen_text(props.device.board)}. It can't be controlled until its board is back online.`,
+        };
     }
 
     if (props.device.is_passive) {
@@ -160,7 +165,6 @@ watch([() => props.modelValue, () => props.device?.uuid], ([open], [was_open]) =
     form.name = props.device.name;
     form.room_id = props.device.room_id;
     form.clearErrors();
-    live_status.value = null;
 });
 
 const save_settings = () => {
@@ -176,35 +180,14 @@ const save_settings = () => {
 };
 
 // Board
-const time_ago = (iso) => {
-    const seconds = Math.round((Date.parse(iso) - Date.now()) / 1000);
-    const units = [
-        ['year', 31536000],
-        ['month', 2592000],
-        ['week', 604800],
-        ['day', 86400],
-        ['hour', 3600],
-        ['minute', 60],
-    ];
-    const format = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
-
-    for (const [unit, size] of units) {
-        if (Math.abs(seconds) >= size) {
-            return format.format(Math.round(seconds / size), unit);
-        }
-    }
-
-    return format.format(seconds, 'second');
-};
-
 const board_status = computed(() => {
-    const board = props.device.board;
+    const last_active = props.device.board.last_active;
 
-    if (!props.device.is_online || !board.connected_at) {
-        return "Hasn't connected yet";
+    if (!props.device.is_online) {
+        return `Offline · ${last_seen_text(props.device.board)}`;
     }
 
-    return `Connected · last check-in ${time_ago(board.connected_at)}`;
+    return last_active ? `Online · last check-in ${time_ago(last_active)}` : 'Online';
 });
 
 const board_facts = computed(() => [
@@ -218,95 +201,6 @@ const copy_mac_address = () => {
         $q.notify({ message: 'MAC address copied.', icon: 'sym_r_content_copy' }),
     );
 };
-
-// Board commands: the server waits for the board's answer, a few seconds at most
-const sending = ref(null);
-const live_status = ref(null);
-
-const send_command = async (command) => {
-    sending.value = command;
-
-    try {
-        const { data } = await axios.post(route(`boards.${command}`, props.device.board.uuid));
-
-        return data;
-    } catch (error) {
-        $q.notify({
-            type: 'negative',
-            message: error.response?.data?.message ?? `Couldn't reach ${props.device.board.name}.`,
-        });
-
-        return null;
-    } finally {
-        sending.value = null;
-    }
-};
-
-const ping = async () => {
-    const data = await send_command('ping');
-
-    if (data) {
-        $q.notify({ type: 'positive', message: data.message });
-    }
-};
-
-const show_status = async () => {
-    const data = await send_command('status');
-
-    if (data) {
-        live_status.value = data.status;
-    }
-};
-
-const restart = () => {
-    $q.dialog({
-        title: `Restart ${props.device.board.name}?`,
-        message: 'Its devices stop for a few seconds while it starts again.',
-        cancel: { flat: true, noCaps: true, label: 'Cancel' },
-        ok: { unelevated: true, noCaps: true, color: 'negative', label: 'Restart' },
-    }).onOk(async () => {
-        const data = await send_command('restart');
-
-        if (data) {
-            live_status.value = null;
-            $q.notify({ message: data.message, icon: 'sym_r_restart_alt' });
-        }
-    });
-};
-
-const format_uptime = (seconds) => {
-    const days = Math.floor(seconds / 86400);
-    const hours = Math.floor((seconds % 86400) / 3600);
-    const minutes = Math.floor((seconds % 3600) / 60);
-
-    if (days) {
-        return `${days} d ${hours} h`;
-    }
-
-    if (hours) {
-        return `${hours} h ${minutes} min`;
-    }
-
-    return minutes ? `${minutes} min` : `${seconds} s`;
-};
-
-// A chip without a temperature sensor (the ESP32) sends no temperature
-const live_facts = computed(() => {
-    const status = live_status.value;
-
-    if (!status) {
-        return [];
-    }
-
-    return [
-        { label: 'Wi-Fi network', value: status.ssid },
-        { label: 'Signal', value: `${status.rssi} dBm` },
-        { label: 'Uptime', value: format_uptime(status.uptime) },
-        ...(status.temperature === undefined
-            ? []
-            : [{ label: 'Chip temperature', value: `${Number(status.temperature).toFixed(1)} °C` }]),
-    ];
-});
 
 const close = () => emit('update:modelValue', false);
 </script>
@@ -477,48 +371,7 @@ const close = () => emit('update:modelValue', false);
                         {{ board_status }}
                     </div>
 
-                    <div class="board-card__actions">
-                        <q-btn
-                            outline
-                            rounded
-                            no-caps
-                            color="primary"
-                            icon="sym_r_network_ping"
-                            label="Ping"
-                            :loading="sending === 'ping'"
-                            :disable="!device.is_online || !!sending"
-                            @click="ping"
-                        />
-                        <q-btn
-                            outline
-                            rounded
-                            no-caps
-                            color="primary"
-                            icon="sym_r_monitor_heart"
-                            label="Status"
-                            :loading="sending === 'status'"
-                            :disable="!device.is_online || !!sending"
-                            @click="show_status"
-                        />
-                        <q-btn
-                            outline
-                            rounded
-                            no-caps
-                            color="negative"
-                            icon="sym_r_restart_alt"
-                            label="Restart"
-                            :loading="sending === 'restart'"
-                            :disable="!device.is_online || !!sending"
-                            @click="restart"
-                        />
-                    </div>
-
-                    <div v-if="live_facts.length" class="board-card__facts">
-                        <div v-for="fact in live_facts" :key="fact.label" class="board-card__fact">
-                            <div class="md-label text-muted">{{ fact.label }}</div>
-                            <div class="text-weight-bold ellipsis">{{ fact.value }}</div>
-                        </div>
-                    </div>
+                    <BoardCommands :board="device.board" :disabled="!device.is_online" />
 
                     <div class="board-card__facts">
                         <div v-for="fact in board_facts" :key="fact.label" class="board-card__fact">
@@ -652,12 +505,6 @@ const close = () => emit('update:modelValue', false);
 .board-card__status--online .board-card__dot {
     background: #22c55e;
     box-shadow: 0 0 0 4px color-mix(in srgb, #22c55e 25%, transparent);
-}
-
-.board-card__actions {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
 }
 
 .board-card__facts {

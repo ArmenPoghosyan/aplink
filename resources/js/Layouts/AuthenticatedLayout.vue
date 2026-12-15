@@ -1,10 +1,12 @@
 <script setup>
-// Material 3 app shell: a navigation rail beside the content on tablets and
-// desktops, a top app bar plus a bottom navigation bar on phones.
+// The app's frame. A header with the home switcher, theme and account; the
+// main sections in a navigation rail (a bottom bar on phones); and the page
+// itself in one large rounded card beside them.
 import { computed } from 'vue';
 import { usePage } from '@inertiajs/vue3';
 import { useQuasar } from 'quasar';
 import AppLogo from '@/Components/AppLogo.vue';
+import HomeSwitcher from '@/Components/Homes/HomeSwitcher.vue';
 import ThemeToggle from '@/Components/ThemeToggle.vue';
 import UserMenu from '@/Components/UserMenu.vue';
 import { link_to } from '@/composables/use_link';
@@ -22,13 +24,21 @@ defineProps({
 
 const page = usePage();
 const $q = useQuasar();
+
 const current_home = computed(() => page.props.current_home);
+const homes = computed(() => page.props.homes ?? []);
 const is_compact = computed(() => $q.screen.lt.sm);
 
-// Each item is active on any of its routes
+// Each item is active on any of its routes. The home's sections need a home.
 const nav_items = computed(() =>
     [
-        { label: 'Home', icon: 'sym_r_home', url: route('dashboard'), routes: ['dashboard', 'homes.show'] },
+        { label: 'Devices', icon: 'sym_r_devices', url: route('dashboard'), routes: ['dashboard', 'homes.show'] },
+        current_home.value && {
+            label: 'Boards',
+            icon: 'sym_r_developer_board',
+            url: route('boards.index'),
+            routes: ['boards.index'],
+        },
         current_home.value && {
             label: 'Settings',
             icon: 'sym_r_tune',
@@ -43,47 +53,40 @@ const is_active = (item) => item.routes.some((name) => route().current(name));
 </script>
 
 <template>
-    <q-layout view="lHh lpR lFf">
-        <!-- Phones: top app bar -->
-        <q-header v-if="is_compact" class="app-header">
-            <q-toolbar class="q-px-md" style="min-height: 64px">
-                <a v-bind="link_to(route('dashboard'))" class="app-shell__logo">
-                    <AppLogo height="30px" />
+    <q-layout view="hHh LpR lFf">
+        <q-header class="app-header">
+            <q-toolbar class="app-header__bar">
+                <a v-bind="link_to(route('dashboard'))" class="app-header__logo" aria-label="APLink home">
+                    <AppLogo mark_only height="30px" />
                 </a>
+
+                <HomeSwitcher v-if="current_home" :home="current_home" :homes="homes" />
+                <AppLogo v-else height="26px" class="q-ml-sm" />
+
                 <q-space />
+
                 <ThemeToggle />
                 <UserMenu class="q-ml-xs" />
             </q-toolbar>
         </q-header>
 
         <!-- Tablets and desktops: navigation rail -->
-        <q-drawer v-else :model-value="true" side="left" :width="96" behavior="desktop" class="app-rail">
-            <div class="app-rail__inner column items-center no-wrap full-height q-py-lg">
-                <a v-bind="link_to(route('dashboard'))" class="app-shell__logo" aria-label="APLink home">
-                    <AppLogo mark_only height="36px" />
+        <q-drawer v-if="!is_compact" :model-value="true" side="left" :width="88" behavior="desktop">
+            <nav class="app-rail" aria-label="Main">
+                <a
+                    v-for="item in nav_items"
+                    :key="item.label"
+                    class="nav-item"
+                    :class="{ 'nav-item--active': is_active(item) }"
+                    :aria-current="is_active(item) ? 'page' : undefined"
+                    v-bind="link_to(item.url)"
+                >
+                    <span class="nav-item__indicator">
+                        <q-icon :name="item.icon" size="24px" />
+                    </span>
+                    <span class="nav-item__label">{{ item.label }}</span>
                 </a>
-
-                <nav class="column items-center q-mt-xl" style="gap: 12px" aria-label="Main">
-                    <a
-                        v-for="item in nav_items"
-                        :key="item.label"
-                        class="nav-item"
-                        :class="{ 'nav-item--active': is_active(item) }"
-                        :aria-current="is_active(item) ? 'page' : undefined"
-                        v-bind="link_to(item.url)"
-                    >
-                        <span class="nav-item__indicator">
-                            <q-icon :name="item.icon" size="24px" />
-                        </span>
-                        <span class="nav-item__label">{{ item.label }}</span>
-                    </a>
-                </nav>
-
-                <q-space />
-
-                <ThemeToggle />
-                <UserMenu anchor="top right" self="bottom left" class="q-mt-sm" />
-            </div>
+            </nav>
         </q-drawer>
 
         <!-- Phones: navigation bar -->
@@ -107,8 +110,8 @@ const is_active = (item) => item.routes.some((name) => route().current(name));
 
         <q-page-container>
             <q-page class="app-page">
-                <div class="max-width-xl q-mx-auto">
-                    <header v-if="title" class="q-mb-lg">
+                <div class="app-content">
+                    <header v-if="title" class="app-content__header">
                         <h1 class="md-headline">{{ title }}</h1>
                         <div v-if="subtitle" class="text-body1 text-muted q-mt-xs">{{ subtitle }}</div>
                     </header>
@@ -121,29 +124,71 @@ const is_active = (item) => item.routes.some((name) => route().current(name));
 </template>
 
 <style scoped>
-.app-shell__logo {
-    display: block;
+.app-header__bar {
+    min-height: 64px;
+    gap: 4px;
+    padding: 0 12px 0 16px;
+}
+
+.app-header__logo {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
     color: inherit;
     text-decoration: none;
 }
 
-/* Covers Quasar's default drawer background */
-.app-rail__inner {
+@media (min-width: 600px) {
+    .app-header__bar {
+        padding: 0 16px 0 22px;
+    }
+}
+
+/* Quasar gives the drawer its own background; the rail belongs to the frame */
+:deep(.q-drawer) {
+    background: var(--app-frame);
+}
+
+.app-rail {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding-top: 8px;
+}
+
+/* The page in one large card, set apart from the frame */
+.app-page {
+    display: flex;
+    flex-direction: column;
+}
+
+.app-content {
+    flex: 1;
+    min-width: 0;
+    padding: 24px 16px 32px;
+    border-radius: 28px 28px 0 0;
     background: var(--md-surface);
 }
 
-.app-page {
-    padding: 24px 16px 32px;
+.app-content__header {
+    margin-bottom: 24px;
 }
 
 @media (min-width: 600px) {
     .app-page {
-        padding: 32px 32px 48px;
+        padding: 0 16px 16px 0;
+    }
+
+    .app-content {
+        padding: 32px 40px 48px;
+        border-radius: 28px;
     }
 }
 
 .app-nav-bar {
-    background: var(--md-surface-container);
+    background: var(--app-frame);
     color: var(--md-on-surface);
     padding-bottom: env(safe-area-inset-bottom);
 }
@@ -192,7 +237,7 @@ const is_active = (item) => item.routes.some((name) => route().current(name));
 
 .nav-item__label {
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 500;
     letter-spacing: 0.02em;
 }
 

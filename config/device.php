@@ -8,7 +8,7 @@ return [
 			'name'	=> 'Light',
 			'group'	=> 'Lights',
 			'icon'	=> 'sym_r_lightbulb',
-			//* Colour family of the web interface: amber, green, violet, cyan, rose, blue, orange
+			//* Colour family of the web interface: amber, green, violet, cyan, rose, blue, orange, slate
 			'tone'	=> 'amber',
 
 			Consts::PROVIDER_GOOGLE	=> [
@@ -31,7 +31,7 @@ return [
 			'name'	=> 'Sensor',
 			'group'	=> 'Sensors',
 			'icon'	=> 'sym_r_sensors',
-			'tone'	=> 'violet',
+			'tone'	=> 'slate',
 
 			Consts::PROVIDER_GOOGLE	=> [
 				'name'	=> 'action.devices.types.SENSOR',
@@ -173,6 +173,7 @@ return [
 				'type'	=> 'reading',
 				'label'	=> 'Temperature',
 				'unit'	=> '°C',
+				'icon'	=> 'sym_r_thermostat',
 			],
 
 			'providers'	=> [
@@ -200,6 +201,7 @@ return [
 				'type'	=> 'reading',
 				'label'	=> 'Humidity',
 				'unit'	=> '%',
+				'icon'	=> 'sym_r_humidity_percentage',
 			],
 
 			'providers'	=> [

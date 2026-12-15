@@ -2,13 +2,58 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Board;
+use App\Helpers\DeviceCatalog;
+use App\Http\Resources\DeviceResource;
+use App\Models\{Board, Device};
 use Closure;
-use Illuminate\Http\JsonResponse;
+use Illuminate\Http\{JsonResponse, Request};
 use Illuminate\Support\Facades\Gate;
+use Inertia\{Inertia, Response};
 
 class BoardController extends Controller
 {
+	/**
+	 * Show the user's boards, each with its details and devices
+	 *
+	 * @param Request $request
+	 * @return Response
+	 */
+	public function index(Request $request): Response
+	{
+		return Inertia::render('Boards/Index', [
+			'boards'		=> fn() => $request->user()->boards()
+				->with([
+					'channel',
+					'home:id,name',
+					'devices'	=> fn($query) => $query->orderBy('name'),
+					'devices.abilities',
+					'devices.states',
+					'devices.room:id,name',
+				])
+				->orderBy('name')
+				->get()
+				->map(fn(Board $board) => [
+					'uuid'			=> $board->uuid,
+					'name'			=> $board->name,
+					'model'			=> $board->board,
+					'hw_version'	=> $board->hw_version,
+					'sw_version'	=> $board->sw_version,
+					'mac_address'	=> $board->mac_address,
+					//* As DeviceResource tells it for the board's devices
+					'is_online'		=> $board->channel !== null && $board->is_online,
+					'last_active'	=> $board->last_active?->toIso8601String(),
+					'home'			=> $board->home?->only('id', 'name'),
+					'can_manage'	=> $request->user()->can('manage', $board),
+					//* DeviceResource reads the board (and its channel) from each device
+					'devices'		=> DeviceResource::collection(
+						$board->devices->each(fn(Device $device) => $device->setRelation('board', $board))
+					)->resolve($request),
+				]),
+			'device_types'	=> DeviceCatalog::types(),
+			'abilities'		=> DeviceCatalog::abilities(),
+		]);
+	}
+
 	/**
 	 * Check that the board is alive
 	 *

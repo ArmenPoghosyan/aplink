@@ -1,6 +1,7 @@
 import { ref, watch } from 'vue';
 import axios from 'axios';
 import { Notify } from 'quasar';
+import { time_ago } from '@/composables/use_time';
 
 // Everything a device can do comes from its abilities. Each ability names a
 // control type (toggle, slider, color, mode) in config/device.php, and the UI
@@ -57,6 +58,21 @@ export function is_active(device, abilities) {
     return slider ? Number(device.state[slider.field] ?? 0) > (slider.min ?? 0) : false;
 }
 
+// What the device measures and has reported, e.g. its temperature and humidity
+export function device_readings(device, abilities) {
+    return device_controls(device, abilities)
+        .filter((ability) => ability.control.type === 'reading' && device.state[ability.field] !== undefined)
+        .map((ability) => ({ ...ability, value: device.state[ability.field] }));
+}
+
+// A reading with its unit, e.g. "25°C"
+export const reading_text = (reading) => `${reading.value}${reading.control.unit ?? ''}`;
+
+// When an offline board was last heard from
+export function last_seen_text(board) {
+    return board.last_active ? `Last seen ${time_ago(board.last_active)}` : "Hasn't connected yet";
+}
+
 export function status_text(device, abilities) {
     if (!device.is_online) {
         return 'Offline';
@@ -75,12 +91,10 @@ export function status_text(device, abilities) {
     }
 
     // A sensor shows what it measures, e.g. "25°C · 50%"
-    const readings = device_controls(device, abilities)
-        .filter((ability) => ability.control.type === 'reading' && device.state[ability.field] !== undefined)
-        .map((ability) => `${device.state[ability.field]}${ability.control.unit ?? ''}`);
+    const readings = device_readings(device, abilities);
 
     if (readings.length) {
-        return readings.join(' · ');
+        return readings.map(reading_text).join(' · ');
     }
 
     return on ? 'On' : '';
