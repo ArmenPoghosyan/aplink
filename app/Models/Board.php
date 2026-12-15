@@ -5,7 +5,8 @@ namespace App\Models;
 use App\Services\DynamicSecurity;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\{BelongsTo, HasMany, HasOne};
-use Illuminate\Support\Str;
+use Illuminate\Support\{Arr, Str};
+use PhpMqtt\Client\Contracts\MqttClient;
 use PhpMqtt\Client\Facades\MQTT;
 use RuntimeException;
 
@@ -13,6 +14,9 @@ class Board extends Model
 {
 	//* Minutes without a word from the board (/iam or an alive report) before it counts as offline
 	const INACTIVE_AFTER_MINUTES	= 60;
+
+	//* Seconds to wait for the board to answer a command
+	const COMMAND_TIMEOUT_SECONDS	= 5;
 
 	protected $fillable = [
 		'user_id',
@@ -106,8 +110,8 @@ class Board extends Model
 	 * The broker's dynamic security plugin keeps one client per board, named by
 	 * the board's uuid. Each call sets a new password, and the channel as the only
 	 * client id the login is accepted with. The shared board role lets a client
-	 * subscribe to its client id and publish to alive/, online/, offline/ and
-	 * report/ under it: its own channel and no other. That role uses %c patterns,
+	 * subscribe to its client id and publish to alive/, online/, offline/, report/
+	 * and status/ under it: its own channel and no other. That role uses %c patterns,
 	 * which Mosquitto supports from 2.1.
 	 *
 	 * @param string $channel
@@ -157,6 +161,93 @@ class Board extends Model
 
 		//* An object even when the ids would make a list
 		MQTT::publish($this->channel->channel, json_encode(['state' => (object) $states]));
+	}
+
+	/**
+	 * Ask the board whether it is alive
+	 *
+	 * The board answers on "alive/<channel>", so mqtt:listen also takes the answer as proof it is online.
+	 *
+	 * @return bool whether it answered in time
+	 * @throws \Throwable when the broker can't be reached
+	 */
+	public function ping(): bool
+	{
+		return $this->command('ping', 'alive') !== null;
+	}
+
+	/**
+	 * Ask the board for its status
+	 *
+	 * @return array{ssid?: string, rssi?: int, temperature?: float, uptime?: int}|null the Wi-Fi network,
+	 *         its signal in dBm, the chip's temperature in °C (not on a chip without a sensor) and the
+	 *         seconds since the board started; null when it did not answer in time
+	 * @throws \Throwable when the broker can't be reached
+	 */
+	public function status(): ?array
+	{
+		$answer = $this->command('status', 'status');
+
+		return $answer === null ? null : Arr::only($answer['status'] ?? [], ['ssid', 'rssi', 'temperature', 'uptime']);
+	}
+
+	/**
+	 * Restart the board
+	 *
+	 * The board answers on "offline/<channel>" before it restarts, so mqtt:listen also marks
+	 * it offline. It comes back online with its next /iam.
+	 *
+	 * @return bool whether it answered in time
+	 * @throws \Throwable when the broker can't be reached
+	 */
+	public function restart(): bool
+	{
+		return $this->command('restart', 'offline') !== null;
+	}
+
+	/**
+	 * Send the board a command on its channel and wait for the answer
+	 *
+	 * The command carries a random id, which the board sends back: it tells the answer
+	 * apart from the board's other messages on that topic, such as its alive reports.
+	 *
+	 * @param string $command ping, status or restart
+	 * @param string $answer_topic the topic the board answers on, before "/<channel>"
+	 * @return array<string, mixed>|null the answer; null when none came within COMMAND_TIMEOUT_SECONDS
+	 * @throws \Throwable when the broker can't be reached
+	 */
+	private function command(string $command, string $answer_topic): ?array
+	{
+		$channel	= $this->channel->channel;
+		$id			= Str::random(16);
+		$answer		= null;
+
+		$mqtt = MQTT::connection();
+
+		$mqtt->subscribe("{$answer_topic}/{$channel}", function (string $topic, string $message) use ($mqtt, $id, &$answer) {
+			$decoded = json_decode($message, true);
+
+			if (is_array($decoded) && ($decoded['id'] ?? null) === $id) {
+				$answer = $decoded;
+				$mqtt->interrupt();
+			}
+		});
+
+		$mqtt->registerLoopEventHandler(function (MqttClient $mqtt, float $elapsed) {
+			if ($elapsed > self::COMMAND_TIMEOUT_SECONDS) {
+				$mqtt->interrupt();
+			}
+		});
+
+		//* Sent after the subscription on the same connection, so the broker has it before the board answers
+		$mqtt->publish($channel, json_encode(['command' => $command, 'id' => $id]));
+
+		$mqtt->loop(true);
+
+		//* The subscription and the loop handler go with the connection
+		MQTT::disconnect();
+
+		return $answer;
 	}
 
 	/**

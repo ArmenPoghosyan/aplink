@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\BoardController;
 use App\Http\Controllers\ConnectedApplicationController;
 use App\Http\Controllers\DeviceController;
 use App\Http\Controllers\HomeController;
@@ -32,6 +33,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
 		Route::patch('/devices/state', [DeviceController::class, 'states'])->name('devices.states');
 		Route::patch('/devices/{device:uuid}', [DeviceController::class, 'update'])->name('devices.update');
 		Route::patch('/devices/{device:uuid}/state', [DeviceController::class, 'state'])->name('devices.state');
+
+		Route::post('/boards/{board:uuid}/ping', [BoardController::class, 'ping'])->name('boards.ping');
+		Route::post('/boards/{board:uuid}/status', [BoardController::class, 'status'])->name('boards.status');
+		Route::post('/boards/{board:uuid}/restart', [BoardController::class, 'restart'])->name('boards.restart');
 	});
 });
 

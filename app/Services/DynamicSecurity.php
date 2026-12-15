@@ -21,7 +21,7 @@ class DynamicSecurity
 	const RESPONSE_TOPIC	= '$CONTROL/dynamic-security/v1/response';
 	const TIMEOUT_SECONDS	= 5;
 
-	//* Set up once on the broker: subscribe to "%c", publish to "alive/%c", "online/%c", "offline/%c" and "report/%c"
+	//* Set up once on the broker: subscribe to "%c", publish to "alive/%c", "online/%c", "offline/%c", "report/%c" and "status/%c"
 	const BOARD_ROLE		= 'board';
 
 	/**
