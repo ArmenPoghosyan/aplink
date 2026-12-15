@@ -87,7 +87,7 @@ onMounted(() =>
     background: var(--md-surface);
 }
 
-:global(.body--dark) .mode-list__search {
+.body--dark .mode-list__search {
     background: var(--md-surface-container);
 }
 

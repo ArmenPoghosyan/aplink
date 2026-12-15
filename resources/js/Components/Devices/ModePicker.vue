@@ -113,7 +113,7 @@ const step = (direction) => {
     background: var(--md-surface-container-low);
 }
 
-:global(.body--dark) .mode-card {
+.body--dark .mode-card {
     background: var(--md-surface-container-high);
 }
 
@@ -143,9 +143,9 @@ const step = (direction) => {
         color 0.2s ease;
 }
 
-:global(.body--dark) .mode-stepper__step,
-:global(.body--dark) .mode-stepper__current,
-:global(.body--dark) .mode-segments__option {
+.body--dark .mode-stepper__step,
+.body--dark .mode-stepper__current,
+.body--dark .mode-segments__option {
     background: var(--md-surface-container-highest);
 }
 
@@ -223,7 +223,7 @@ const step = (direction) => {
 
 /* In the device's colour */
 .mode-segments__option--selected,
-:global(.body--dark) .mode-segments__option--selected {
+.body--dark .mode-segments__option--selected {
     background: var(--tone-solid);
     color: var(--tone-on-solid);
 }

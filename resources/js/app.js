@@ -9,9 +9,13 @@ import { Dark, Dialog, LocalStorage, Notify, Quasar } from 'quasar';
 import icon_set from 'quasar/icon-set/material-symbols-rounded';
 import { createApp, h } from 'vue';
 import { ZiggyVue } from '../../vendor/tightenco/ziggy';
+import { listen_for_back_button } from './composables/use_back_button';
 import { init_theme } from './composables/use_theme';
 
 const app_name = import.meta.env.VITE_APP_NAME || 'Laravel';
+
+// Before Inertia starts listening to the back button
+listen_for_back_button();
 
 createInertiaApp({
     title: (title) => (title ? `${title} - ${app_name}` : app_name),

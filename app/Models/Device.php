@@ -12,6 +12,8 @@ class Device extends Model
 		'uuid',
 		'board_id',
 		'room_id',
+		'position',
+		'tone',
 		'internal_id',
 		'name',
 		'is_passive',

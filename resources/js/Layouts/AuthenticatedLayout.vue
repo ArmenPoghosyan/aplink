@@ -3,7 +3,7 @@
 // main sections in a navigation rail (a bottom bar on phones); and the page
 // itself in one large rounded card beside them.
 import { computed } from 'vue';
-import { usePage } from '@inertiajs/vue3';
+import { router, usePage } from '@inertiajs/vue3';
 import { useQuasar } from 'quasar';
 import AppLogo from '@/Components/AppLogo.vue';
 import HomeSwitcher from '@/Components/Homes/HomeSwitcher.vue';
@@ -30,9 +30,15 @@ const homes = computed(() => page.props.homes ?? []);
 const is_compact = computed(() => $q.screen.lt.sm);
 
 // Each item is active on any of its routes. The home's sections need a home.
+// Devices goes straight to the home, without the dashboard's redirect.
 const nav_items = computed(() =>
     [
-        { label: 'Devices', icon: 'sym_r_devices', url: route('dashboard'), routes: ['dashboard', 'homes.show'] },
+        {
+            label: 'Devices',
+            icon: 'sym_r_devices',
+            url: current_home.value ? route('homes.show', current_home.value.id) : route('dashboard'),
+            routes: ['dashboard', 'homes.show'],
+        },
         current_home.value && {
             label: 'Boards',
             icon: 'sym_r_developer_board',
@@ -50,6 +56,14 @@ const nav_items = computed(() =>
 );
 
 const is_active = (item) => item.routes.some((name) => route().current(name));
+
+// A section's page is fetched once the pointer is on its item (a mouse over
+// it, or a finger down), so it's often there by the time the click lands
+const prefetch = (item) => {
+    if (!is_active(item)) {
+        router.prefetch(item.url, { method: 'get' }, { cacheFor: '10s' });
+    }
+};
 </script>
 
 <template>
@@ -80,6 +94,7 @@ const is_active = (item) => item.routes.some((name) => route().current(name));
                     :class="{ 'nav-item--active': is_active(item) }"
                     :aria-current="is_active(item) ? 'page' : undefined"
                     v-bind="link_to(item.url)"
+                    @pointerenter="prefetch(item)"
                 >
                     <span class="nav-item__indicator">
                         <q-icon :name="item.icon" size="24px" />
@@ -99,6 +114,7 @@ const is_active = (item) => item.routes.some((name) => route().current(name));
                     :class="{ 'nav-item--active': is_active(item) }"
                     :aria-current="is_active(item) ? 'page' : undefined"
                     v-bind="link_to(item.url)"
+                    @pointerenter="prefetch(item)"
                 >
                     <span class="nav-item__indicator">
                         <q-icon :name="item.icon" size="24px" />
@@ -126,22 +142,28 @@ const is_active = (item) => item.routes.some((name) => route().current(name));
 <style scoped>
 .app-header__bar {
     min-height: 64px;
-    gap: 4px;
     padding: 0 12px 0 16px;
 }
 
 .app-header__logo {
     display: grid;
     place-items: center;
-    width: 44px;
+    flex: none;
     height: 44px;
+    margin-right: 8px;
     color: inherit;
     text-decoration: none;
 }
 
+/* The logo over the rail, so the home's name starts where the page's card does */
 @media (min-width: 600px) {
     .app-header__bar {
-        padding: 0 16px 0 22px;
+        padding: 0 16px 0 0;
+    }
+
+    .app-header__logo {
+        width: 88px;
+        margin-right: 0;
     }
 }
 

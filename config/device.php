@@ -3,6 +3,9 @@
 use App\Helpers\Consts;
 
 return [
+	//* The web interface's colour families (resources/css/app.scss), soft pastels to show a device in
+	'tones'	=> ['amber', 'orange', 'rose', 'violet', 'blue', 'cyan', 'green', 'slate'],
+
 	'types'	=> [
 		Consts::DEVICE_TYPE_LIGHT	=> [
 			'name'	=> 'Light',

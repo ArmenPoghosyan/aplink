@@ -2,14 +2,33 @@
 
 namespace App\Http\Controllers;
 
-use App\Http\Requests\{UpdateDeviceRequest, UpdateDeviceStateRequest, UpdateDevicesStateRequest};
+use App\Http\Requests\{OrderDevicesRequest, UpdateDeviceRequest, UpdateDeviceStateRequest, UpdateDevicesStateRequest};
 use App\Http\Resources\DeviceResource;
-use App\Models\Device;
+use App\Models\{Device, Home};
 use Illuminate\Http\{JsonResponse, RedirectResponse};
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 class DeviceController extends Controller
 {
+	/**
+	 * Show the home's devices in the given order
+	 *
+	 * @param OrderDevicesRequest $request
+	 * @param Home $home
+	 * @return RedirectResponse
+	 */
+	public function order(OrderDevicesRequest $request, Home $home): RedirectResponse
+	{
+		DB::transaction(function () use ($request, $home) {
+			foreach ($request->validated('devices') as $position => $uuid) {
+				Device::inHome($home)->where('uuid', $uuid)->update(['position' => $position]);
+			}
+		});
+
+		return back();
+	}
+
 	/**
 	 * Rename the device or move it to another room
 	 *

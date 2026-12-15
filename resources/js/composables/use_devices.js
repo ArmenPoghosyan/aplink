@@ -115,8 +115,15 @@ export function light_color(device, abilities) {
     return is_near_white ? null : int_to_hex(value);
 }
 
+// The soft colour families a device can be shown in: the tone-* classes of
+// app.scss, as listed in config('device.tones')
+export const TONES = ['amber', 'orange', 'rose', 'violet', 'blue', 'cyan', 'green', 'slate'];
+
+// A device's colour family: the one picked for it, or its type's
+export const tone_of = (device, device_type) => device.tone ?? device_type?.tone ?? 'cyan';
+
 // CSS variables that tint a device's tile and controls in its light colour,
-// on top of its type's tone-* class
+// on top of its tone-* class
 export function tone_style(device, abilities) {
     const color = light_color(device, abilities);
 

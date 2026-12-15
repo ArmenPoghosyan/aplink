@@ -79,12 +79,11 @@ const shown_boards = computed(() => {
             </div>
 
             <BoardCard
-                v-for="(board, index) in shown_boards"
+                v-for="board in shown_boards"
                 :key="board.uuid"
                 :board="board"
                 :device_types="device_types"
                 :abilities="abilities"
-                :start_open="index === 0 && boards.length === 1"
             />
 
             <div v-if="!shown_boards.length" class="text-body1 text-muted q-pa-md">

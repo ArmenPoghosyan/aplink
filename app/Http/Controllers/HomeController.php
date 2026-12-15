@@ -80,8 +80,12 @@ class HomeController extends Controller
 		return Inertia::render('Homes/Show', [
 			'home'			=> $this->home_props($request, $home),
 			'rooms'			=> fn() => $home->rooms()->orderBy('name')->get(['id', 'name']),
+			//* In the order they were dragged into, then the new ones by name
 			'devices'		=> fn() => DeviceResource::collection(
-				$home->devices()->with('abilities', 'states', 'board.channel')->orderBy('devices.name')->get()
+				$home->devices()
+					->with('abilities', 'states', 'board.channel')
+					->orderByRaw('devices.position IS NULL, devices.position, devices.name')
+					->get()
 			)->resolve($request),
 			'device_types'	=> DeviceCatalog::types(),
 			'abilities'		=> DeviceCatalog::abilities(),
@@ -106,6 +110,7 @@ class HomeController extends Controller
 				'uuid'		=> $device->uuid,
 				'name'		=> $device->name,
 				'type'		=> $device->type,
+				'tone'		=> $device->tone,
 				'room_id'	=> $device->room_id,
 			]),
 			'device_types'	=> DeviceCatalog::types(),

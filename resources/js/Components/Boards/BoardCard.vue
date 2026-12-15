@@ -4,7 +4,7 @@
 import { computed, ref } from 'vue';
 import { copyToClipboard, useQuasar } from 'quasar';
 import BoardCommands from '@/Components/Boards/BoardCommands.vue';
-import { is_active, last_seen_text, status_text } from '@/composables/use_devices';
+import { is_active, last_seen_text, status_text, tone_of } from '@/composables/use_devices';
 import { time_ago } from '@/composables/use_time';
 
 const props = defineProps({
@@ -20,15 +20,12 @@ const props = defineProps({
         type: Object,
         required: true,
     },
-    start_open: {
-        type: Boolean,
-        default: false,
-    },
 });
 
 const $q = useQuasar();
 
-const open = ref(props.start_open);
+// Closed until opened, so the boards are easy to scan
+const open = ref(false);
 
 const subtitle = computed(() => [props.board.model, props.board.home?.name].filter(Boolean).join(' · '));
 
@@ -87,68 +84,70 @@ const copy_mac_address = () => {
                 {{ board.is_online ? 'Online' : 'Offline' }}
             </span>
 
-            <q-icon :name="open ? 'sym_r_expand_less' : 'sym_r_expand_more'" size="24px" class="board-card__chevron" />
+            <q-icon name="sym_r_expand_more" size="24px" class="board-card__chevron" />
         </button>
 
-        <div v-if="open" class="board-card__body">
-            <div v-if="connection" class="text-body2 text-muted">{{ connection }}</div>
+        <q-slide-transition>
+            <div v-if="open" class="board-card__body">
+                <div v-if="connection" class="text-body2 text-muted">{{ connection }}</div>
 
-            <dl class="board-card__facts">
-                <div v-for="fact in facts" :key="fact.label" class="board-card__fact">
-                    <dt class="md-label text-muted">{{ fact.label }}</dt>
-                    <dd class="ellipsis">{{ fact.value }}</dd>
-                </div>
-                <div class="board-card__fact board-card__fact--mac">
-                    <div class="col" style="min-width: 0">
-                        <dt class="md-label text-muted">MAC address</dt>
-                        <dd class="board-card__mono ellipsis">{{ board.mac_address }}</dd>
+                <dl class="board-card__facts">
+                    <div v-for="fact in facts" :key="fact.label" class="board-card__fact">
+                        <dt class="md-label text-muted">{{ fact.label }}</dt>
+                        <dd class="ellipsis">{{ fact.value }}</dd>
                     </div>
-                    <q-btn flat round dense icon="sym_r_content_copy" aria-label="Copy MAC address" @click="copy_mac_address" />
-                </div>
-            </dl>
-
-            <section>
-                <h3 class="board-card__heading">Commands</h3>
-                <BoardCommands :board="board" :disabled="!!commands_note" />
-                <div v-if="commands_note" class="text-body2 text-muted q-mt-sm">{{ commands_note }}</div>
-            </section>
-
-            <section>
-                <h3 class="board-card__heading">Devices · {{ board.devices.length }}</h3>
-
-                <div v-if="board.devices.length" class="board-devices">
-                    <div class="board-devices__labels" aria-hidden="true">
-                        <span>Device</span>
-                        <span>Room</span>
-                        <span>State</span>
+                    <div class="board-card__fact board-card__fact--mac">
+                        <div class="col" style="min-width: 0">
+                            <dt class="md-label text-muted">MAC address</dt>
+                            <dd class="board-card__mono ellipsis">{{ board.mac_address }}</dd>
+                        </div>
+                        <q-btn flat round dense icon="sym_r_content_copy" aria-label="Copy MAC address" @click="copy_mac_address" />
                     </div>
+                </dl>
 
-                    <div role="list">
-                        <div v-for="device in board.devices" :key="device.uuid" role="listitem" class="board-device">
-                            <q-icon :name="type_of(device).icon" size="22px" class="board-device__icon" />
-                            <div class="board-device__name">
-                                <div class="ellipsis">{{ device.name }}</div>
-                                <div class="board-device__type ellipsis">
-                                    {{ type_of(device).name }}<span class="board-device__room-inline"> · {{ device.room ?? 'No room' }}</span>
+                <section>
+                    <h3 class="board-card__heading">Commands</h3>
+                    <BoardCommands :board="board" :disabled="!!commands_note" />
+                    <div v-if="commands_note" class="text-body2 text-muted q-mt-sm">{{ commands_note }}</div>
+                </section>
+
+                <section>
+                    <h3 class="board-card__heading">Devices · {{ board.devices.length }}</h3>
+
+                    <div v-if="board.devices.length" class="board-devices">
+                        <div class="board-devices__labels" aria-hidden="true">
+                            <span>Device</span>
+                            <span>Room</span>
+                            <span>State</span>
+                        </div>
+
+                        <div role="list">
+                            <div v-for="device in board.devices" :key="device.uuid" role="listitem" class="board-device">
+                                <q-icon :name="type_of(device).icon" size="22px" class="board-device__icon" />
+                                <div class="board-device__name">
+                                    <div class="ellipsis">{{ device.name }}</div>
+                                    <div class="board-device__type ellipsis">
+                                        {{ type_of(device).name }}<span class="board-device__room-inline"> · {{ device.room ?? 'No room' }}</span>
+                                    </div>
                                 </div>
+                                <div class="board-device__room ellipsis">{{ device.room ?? 'No room' }}</div>
+                                <span
+                                    class="board-device__state"
+                                    :class="[
+                                        `tone-${tone_of(device, type_of(device))}`,
+                                        { 'board-device__state--active': device.is_online && is_active(device, abilities) },
+                                    ]"
+                                >
+                                    {{ device_state(device) }}
+                                </span>
                             </div>
-                            <div class="board-device__room ellipsis">{{ device.room ?? 'No room' }}</div>
-                            <span
-                                class="board-device__state"
-                                :class="[
-                                    `tone-${type_of(device).tone ?? 'cyan'}`,
-                                    { 'board-device__state--active': device.is_online && is_active(device, abilities) },
-                                ]"
-                            >
-                                {{ device_state(device) }}
-                            </span>
                         </div>
                     </div>
-                </div>
 
-                <div v-else class="text-body2 text-muted">This board hasn't reported any devices yet.</div>
-            </section>
-        </div>
+                    <div v-else class="text-body2 text-muted">This board hasn't reported any devices yet.</div>
+                </section>
+            </div>
+        </q-slide-transition>
     </article>
 </template>
 
@@ -249,6 +248,11 @@ const copy_mac_address = () => {
 .board-card__chevron {
     flex: none;
     color: var(--md-on-surface-variant);
+    transition: transform 0.3s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.board-card--open .board-card__chevron {
+    transform: rotate(180deg);
 }
 
 .board-card__body {

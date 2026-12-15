@@ -30,6 +30,8 @@ class DeviceResource extends JsonResource
 			'uuid'			=> $this->uuid,
 			'name'			=> $this->name,
 			'type'			=> $this->type,
+			//* Its own colour family; null for its type's
+			'tone'			=> $this->tone,
 			'room_id'		=> $this->room_id,
 			//* The room's name, for lists across homes like the boards page
 			'room'			=> $this->whenLoaded('room', fn() => $this->room?->name),

@@ -1,14 +1,16 @@
 <script setup>
 // A home's devices, grouped by room. On desktops the rooms are also listed
-// beside the devices, to jump to one.
+// beside the devices, to jump to one. A long press on a device opens its
+// controls, or, for those who arrange the home, picks it up to move it.
 import { computed, ref } from 'vue';
-import { Head, usePoll } from '@inertiajs/vue3';
+import { Head, router, usePoll } from '@inertiajs/vue3';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import DeviceSheet from '@/Components/Devices/DeviceSheet.vue';
 import DeviceTile from '@/Components/Devices/DeviceTile.vue';
 import RoomNav from '@/Components/Homes/RoomNav.vue';
 import { link_to } from '@/composables/use_link';
 import { can_control, find_control, is_on, use_device_control } from '@/composables/use_devices';
+import { use_reorder } from '@/composables/use_reorder';
 
 const props = defineProps({
     home: {
@@ -105,6 +107,66 @@ const open_device = (device) => {
     selected_uuid.value = device.uuid;
     sheet_open.value = true;
 };
+
+// Moving devices around. The new order shows at once and is saved for everyone in the home.
+const save_order = (section_key, uuids) => {
+    const by_uuid = Object.fromEntries(devices.value.map((device) => [device.uuid, device]));
+    const moved = uuids.map((uuid) => by_uuid[uuid]);
+
+    // The section's devices take each other's places in the home's list
+    devices.value = devices.value.map((device) => (uuids.includes(device.uuid) ? moved.shift() : device));
+
+    router.patch(
+        route('homes.devices.order', props.home.id),
+        { devices: devices.value.map((device) => device.uuid) },
+        { preserveState: true, preserveScroll: true, only: ['devices'] },
+    );
+};
+
+// Let go without moving, the held device opens
+const { dragging, start: pick_up, block_scroll } = use_reorder({
+    on_drop: save_order,
+    on_hold: (section_key, uuid) => open_device(devices.value.find((device) => device.uuid === uuid)),
+});
+
+const on_long_press = (section, device, x, y) => {
+    if (!props.home.can_manage) {
+        open_device(device);
+        return;
+    }
+
+    pick_up(
+        section.key,
+        section.devices.map((section_device) => section_device.uuid),
+        device.uuid,
+        x,
+        y,
+    );
+};
+
+// A section's devices, in the order they're being dragged into
+const shown_devices = (section) => {
+    if (dragging.value?.list !== section.key) {
+        return section.devices;
+    }
+
+    return dragging.value.keys
+        .map((uuid) => section.devices.find((device) => device.uuid === uuid))
+        .filter(Boolean);
+};
+
+// The device being moved, drawn under the pointer
+const held_device = computed(() => {
+    const uuid = dragging.value?.key;
+
+    return uuid ? devices.value.find((device) => device.uuid === uuid) : null;
+});
+
+const held_style = computed(() => ({
+    left: `${dragging.value.x - dragging.value.offset_x}px`,
+    top: `${dragging.value.y - dragging.value.offset_y}px`,
+    width: `${dragging.value.width}px`,
+}));
 </script>
 
 <template>
@@ -124,7 +186,7 @@ const open_device = (device) => {
             </div>
         </div>
 
-        <div v-else class="devices-page">
+        <div v-else class="devices-page" :class="{ 'devices-page--moving': dragging }">
             <aside v-if="room_nav.length" class="devices-page__rooms">
                 <RoomNav :rooms="room_nav" />
             </aside>
@@ -168,21 +230,42 @@ const open_device = (device) => {
                         </div>
                     </header>
 
-                    <div v-if="section.devices.length" class="device-grid">
-                        <DeviceTile
-                            v-for="device in section.devices"
+                    <TransitionGroup
+                        v-if="section.devices.length"
+                        tag="div"
+                        name="device"
+                        class="device-grid"
+                        :data-reorder-list="section.key"
+                        @touchmove="block_scroll"
+                    >
+                        <div
+                            v-for="device in shown_devices(section)"
                             :key="device.uuid"
-                            :device="device"
-                            :abilities="abilities"
-                            :device_type="type_of(device)"
-                            @open="open_device(device)"
-                            @set-state="(changes) => set_state(device.uuid, changes)"
-                        />
-                    </div>
+                            class="device-slot"
+                            :class="{ 'device-slot--held': dragging?.key === device.uuid }"
+                            :data-reorder-key="device.uuid"
+                        >
+                            <DeviceTile
+                                :device="device"
+                                :abilities="abilities"
+                                :device_type="type_of(device)"
+                                @open="open_device(device)"
+                                @set-state="(changes) => set_state(device.uuid, changes)"
+                                @long-press="(x, y) => on_long_press(section, device, x, y)"
+                            />
+                        </div>
+                    </TransitionGroup>
                     <div v-else class="room-section__empty">No devices here yet.</div>
                 </section>
             </div>
         </div>
+
+        <!-- The device being moved, under the finger -->
+        <Teleport to="body">
+            <div v-if="held_device" class="held-device" :style="held_style">
+                <DeviceTile :device="held_device" :abilities="abilities" :device_type="type_of(held_device)" />
+            </div>
+        </Teleport>
 
         <DeviceSheet
             v-model="sheet_open"
@@ -261,15 +344,64 @@ const open_device = (device) => {
     text-align: center;
 }
 
+/* Two to a row on phones */
 .device-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
-    gap: 16px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
 }
 
 @media (min-width: 600px) {
     .device-grid {
+        grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
         gap: 24px;
+    }
+}
+
+/* Moving devices: the others slide out of the way of the held one, whose
+   place stays empty until it's let go */
+.devices-page--moving {
+    user-select: none;
+    cursor: grabbing;
+}
+
+.device-move {
+    transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.device-slot {
+    min-width: 0;
+    border-radius: 28px;
+}
+
+.device-slot--held {
+    background: var(--md-surface-container-high);
+}
+
+.device-slot--held > * {
+    visibility: hidden;
+}
+
+.held-device {
+    position: fixed;
+    z-index: 7000;
+    pointer-events: none;
+    transform: scale(1.04);
+    border-radius: 36px;
+    box-shadow:
+        0 8px 24px rgb(0 0 0 / 0.18),
+        0 2px 6px rgb(0 0 0 / 0.12);
+}
+
+@media (min-width: 600px) {
+    .device-slot {
+        border-radius: 36px;
+    }
+}
+
+@media (max-width: 599.98px) {
+    .held-device {
+        border-radius: 28px;
     }
 }
 

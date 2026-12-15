@@ -4,6 +4,7 @@
 import { computed, watch } from 'vue';
 import { useForm } from '@inertiajs/vue3';
 import { useQuasar } from 'quasar';
+import { tone_of } from '@/composables/use_devices';
 
 const props = defineProps({
     modelValue: {
@@ -154,7 +155,7 @@ const save = () => {
                     <q-list v-else>
                         <q-item v-for="device in devices" :key="device.uuid" v-ripple tag="label" class="room-dialog__device">
                             <q-item-section avatar>
-                                <span class="room-dialog__icon" :class="`tone-${device_types[device.type]?.tone ?? 'cyan'}`">
+                                <span class="room-dialog__icon" :class="`tone-${tone_of(device, device_types[device.type])}`">
                                     <q-icon :name="device_types[device.type]?.icon ?? 'sym_r_devices'" size="20px" />
                                 </span>
                             </q-item-section>

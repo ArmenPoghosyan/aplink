@@ -2,8 +2,9 @@
 // A device as a wide tile. Tapping a device that switches turns it on or off,
 // its arrow opens all of its controls, and a sideways drag sets its slider
 // level (e.g. brightness), shown as a fill. Any other device opens its
-// controls when tapped.
-import { computed, ref } from 'vue';
+// controls when tapped. Holding it still is a `long-press`: the page opens its
+// controls, or picks it up to move it.
+import { computed, onBeforeUnmount, ref } from 'vue';
 import {
     can_control,
     device_readings,
@@ -13,6 +14,7 @@ import {
     reading_text,
     slider_changes,
     status_text,
+    tone_of,
     tone_style,
 } from '@/composables/use_devices';
 
@@ -31,7 +33,7 @@ const props = defineProps({
     },
 });
 
-const emit = defineEmits(['open', 'set-state']);
+const emit = defineEmits(['open', 'set-state', 'long-press']);
 
 const tile = ref(null);
 
@@ -89,12 +91,62 @@ const main_label = computed(() => {
     return `${props.device.name}, ${status.value}. Open controls`;
 });
 
-// Sideways drag. Vertical movement is left to the page so it still scrolls.
-let gesture = null;
+// The click that ends a drag or a long press shouldn't switch the device
 let suppress_click = false;
 
+const suppress_next_click = () => {
+    const release = () => setTimeout(() => (suppress_click = false));
+
+    suppress_click = true;
+
+    // A touch the browser took over ends without a pointerup
+    window.addEventListener('pointerup', release, { once: true });
+    window.addEventListener('touchend', release, { once: true });
+};
+
+// Long press: held still for a moment
+const LONG_PRESS_MS = 450;
+let press = null;
+
+const end_press = () => {
+    clearTimeout(press?.timer);
+    press = null;
+};
+
+const start_press = (event) => {
+    press = {
+        x: event.clientX,
+        y: event.clientY,
+        timer: setTimeout(() => {
+            const { x, y } = press;
+
+            end_press();
+            end_gesture();
+            suppress_next_click();
+            navigator.vibrate?.(10);
+            emit('long-press', x, y);
+        }, LONG_PRESS_MS),
+    };
+};
+
+onBeforeUnmount(end_press);
+
+// Sideways drag. Vertical movement is left to the page so it still scrolls.
+let gesture = null;
+
+const end_gesture = () => {
+    gesture = null;
+    drag_value.value = null;
+};
+
 const on_pointerdown = (event) => {
-    if (!slider.value || !controllable.value || event.button !== 0) {
+    if (event.button !== 0) {
+        return;
+    }
+
+    start_press(event);
+
+    if (!slider.value || !controllable.value) {
         return;
     }
 
@@ -109,6 +161,11 @@ const on_pointerdown = (event) => {
 };
 
 const on_pointermove = (event) => {
+    // Moving is not holding still
+    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8) {
+        end_press();
+    }
+
     if (!gesture) {
         return;
     }
@@ -131,21 +188,21 @@ const on_pointermove = (event) => {
 };
 
 const on_pointerup = () => {
+    end_press();
+
     if (gesture?.dragging) {
-        // The click that follows the drag shouldn't switch the device
         suppress_click = true;
         setTimeout(() => (suppress_click = false));
 
         emit('set-state', slider_changes(props.device, props.abilities, slider.value, drag_value.value));
     }
 
-    gesture = null;
-    drag_value.value = null;
+    end_gesture();
 };
 
 const on_pointercancel = () => {
-    gesture = null;
-    drag_value.value = null;
+    end_press();
+    end_gesture();
 };
 
 const on_main_click = () => {
@@ -166,7 +223,7 @@ const on_main_click = () => {
         ref="tile"
         class="device-tile"
         :class="[
-            `tone-${device_type.tone ?? 'cyan'}`,
+            `tone-${tone_of(device, device_type)}`,
             {
                 'device-tile--active': active,
                 'device-tile--reporting': reporting,
@@ -179,6 +236,7 @@ const on_main_click = () => {
         @pointermove="on_pointermove"
         @pointerup="on_pointerup"
         @pointercancel="on_pointercancel"
+        @contextmenu.prevent
     >
         <div v-if="active || drag_value !== null" class="device-tile__fill" :style="{ width: `${fill}%` }" />
 
@@ -222,6 +280,7 @@ const on_main_click = () => {
     user-select: none;
     touch-action: pan-y;
     -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
     transition:
         background-color 0.25s ease,
         color 0.25s ease,
@@ -338,5 +397,43 @@ const on_main_click = () => {
 .device-tile__more:focus-visible {
     outline: 3px solid var(--md-primary);
     outline-offset: 2px;
+}
+
+/* Two to a row on phones: the icon and the arrow on top, the name under them */
+@media (max-width: 599.98px) {
+    .device-tile {
+        align-items: stretch;
+        min-height: 112px;
+        border-radius: 28px;
+    }
+
+    .device-tile__main {
+        flex-direction: column;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 16px;
+    }
+
+    .device-tile__text {
+        max-width: 100%;
+    }
+
+    .device-tile__name {
+        font-size: 15px;
+    }
+
+    .device-tile__status {
+        font-size: 13px;
+    }
+
+    .device-tile__more {
+        position: absolute;
+        top: 12px;
+        right: 12px;
+        width: 36px;
+        height: 36px;
+        margin: 0;
+    }
 }
 </style>

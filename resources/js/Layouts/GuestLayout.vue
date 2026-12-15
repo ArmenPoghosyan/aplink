@@ -56,7 +56,7 @@ defineProps({
         0 24px 64px -24px rgba(20, 40, 90, 0.35);
 }
 
-:global(.body--dark) .guest-card {
+.body--dark .guest-card {
     background: color-mix(in srgb, var(--md-surface-container) 78%, transparent);
     box-shadow:
         0 1px 0 rgba(255, 255, 255, 0.06) inset,

@@ -1,6 +1,6 @@
 <script setup>
-// A device's controls, built from its abilities, plus its settings (name and
-// room) for the people who manage the home. A side sheet on bigger screens and
+// A device's controls, built from its abilities, plus its settings (name, room
+// and colour) for the people who manage the home. A side sheet on bigger screens and
 // a bottom sheet on phones. Its one main control — the level, or the power for
 // a device without one — is the big thing in the middle.
 import { computed, reactive, ref, watch } from 'vue';
@@ -22,8 +22,11 @@ import {
     mode_options,
     slider_changes,
     status_text,
+    TONES,
+    tone_of,
     tone_style,
 } from '@/composables/use_devices';
+import { use_back_button } from '@/composables/use_back_button';
 import { time_ago } from '@/composables/use_time';
 
 const props = defineProps({
@@ -173,7 +176,8 @@ const format_reading = (ability) => {
     return value === undefined ? '—' : `${value}${ability.control.unit ?? ''}`;
 };
 
-// Settings
+// Settings. A room or a colour takes effect as soon as it's picked, the name
+// once it's typed.
 const room_options = computed(() => [
     { label: 'Not in a room', value: null },
     ...props.rooms.map((room) => ({ label: room.name, value: room.id })),
@@ -182,6 +186,7 @@ const room_options = computed(() => [
 const form = useForm({
     name: '',
     room_id: null,
+    tone: null,
 });
 
 // Reset on opening, and when a device of the same board is opened from here
@@ -196,20 +201,39 @@ watch([() => props.modelValue, () => props.device?.uuid], ([open], [was_open]) =
 
     form.name = props.device.name;
     form.room_id = props.device.room_id;
+    form.tone = props.device.tone;
     form.clearErrors();
 });
 
-const save_settings = () => {
-    form.patch(route('devices.update', props.device.uuid), {
-        preserveScroll: true,
-        preserveState: true,
-        only: ['devices'],
-        onSuccess: () => {
-            view.value = 'controls';
-            $q.notify({ type: 'positive', message: 'Device saved.' });
-        },
-    });
+// The panel shows a picked colour straight away, before the server has it
+const tone = computed(() => tone_of(view.value === 'settings' ? form : props.device, device_type.value));
+
+// Each change is sent on its own, so one doesn't cancel another on its way
+const save = (fields, on_success) =>
+    form.transform((data) => Object.fromEntries(fields.map((field) => [field, data[field]]))).patch(
+        route('devices.update', props.device.uuid),
+        { async: true, preserveScroll: true, preserveState: true, only: ['devices'], onSuccess: on_success },
+    );
+
+const name_changed = computed(() => form.name.trim() !== props.device.name);
+
+const save_name = () => {
+    if (name_changed.value) {
+        save(['name'], () => $q.notify({ message: 'Name saved.', icon: 'sym_r_check' }));
+    }
 };
+
+const pick_room = (room_id) => {
+    form.room_id = room_id;
+    save(['room_id']);
+};
+
+const pick_tone = (picked) => {
+    form.tone = picked;
+    save(['tone']);
+};
+
+const tone_name = (name) => name.charAt(0).toUpperCase() + name.slice(1);
 
 // Board
 const board_status = computed(() => {
@@ -235,18 +259,27 @@ const copy_mac_address = () => {
 };
 
 const close = () => emit('update:modelValue', false);
+
+// Back goes from the colour, a mode or the settings to the controls, and from
+// the controls closes the panel
+const open = computed(() => props.modelValue && Boolean(props.device));
+
+use_back_button(
+    () => (open.value ? (view.value === 'controls' ? 1 : 2) : 0),
+    () => (view.value === 'controls' ? close() : (view.value = 'controls')),
+);
 </script>
 
 <template>
     <q-dialog
-        :model-value="modelValue && !!device"
+        :model-value="open"
         :position="$q.screen.lt.sm ? 'bottom' : 'right'"
         @update:model-value="emit('update:modelValue', $event)"
     >
         <q-card
             v-if="device"
             class="device-panel column no-wrap"
-            :class="[`tone-${device_type.tone ?? 'cyan'}`, { 'device-panel--active': active }]"
+            :class="[`tone-${tone}`, { 'device-panel--active': active }]"
             :style="tone_style(device, abilities)"
         >
             <div v-if="$q.screen.lt.sm" class="device-panel__handle" />
@@ -401,90 +434,134 @@ const close = () => emit('update:modelValue', false);
             </div>
 
             <!-- Settings -->
-            <div v-else-if="view === 'settings'" class="device-panel__body">
-                <q-form class="column" style="gap: 8px" @submit="save_settings">
+            <div v-else-if="view === 'settings'" class="device-panel__body settings">
+                <section class="settings__section">
+                    <h3 class="settings__title">Name</h3>
                     <q-input
                         v-model="form.name"
-                        outlined
-                        label="Name"
+                        filled
+                        maxlength="255"
+                        aria-label="Name"
+                        hide-bottom-space
+                        class="settings__name"
                         :error="!!form.errors.name"
                         :error-message="form.errors.name"
+                        @blur="save_name"
+                        @keyup.enter="save_name"
                     >
-                        <template #prepend><q-icon :name="device_type.icon" /></template>
+                        <template #append>
+                            <q-btn
+                                v-if="name_changed"
+                                flat
+                                round
+                                dense
+                                icon="sym_r_check"
+                                aria-label="Save the name"
+                                @click="save_name"
+                            />
+                        </template>
                     </q-input>
+                </section>
 
-                    <q-select
-                        v-model="form.room_id"
-                        outlined
-                        label="Room"
-                        :options="room_options"
-                        emit-value
-                        map-options
-                        :error="!!form.errors.room_id"
-                        :error-message="form.errors.room_id"
-                    >
-                        <template #prepend><q-icon name="sym_r_meeting_room" /></template>
-                    </q-select>
+                <!-- A light that has a colour is shown in it instead -->
+                <section v-if="!color" class="settings__section">
+                    <h3 class="settings__title">Colour</h3>
+                    <div class="tone-swatches" role="radiogroup" aria-label="Colour">
+                        <button
+                            v-for="name in TONES"
+                            :key="name"
+                            type="button"
+                            role="radio"
+                            class="tone-swatch"
+                            :class="[`tone-${name}`, { 'tone-swatch--picked': name === tone }]"
+                            :aria-checked="name === tone"
+                            :aria-label="tone_name(name)"
+                            @click="pick_tone(name)"
+                        >
+                            <q-icon v-if="name === tone" name="sym_r_check" size="20px" />
+                        </button>
+                    </div>
+                </section>
 
-                    <q-btn
-                        type="submit"
-                        color="primary"
-                        unelevated
-                        rounded
-                        no-caps
-                        size="lg"
-                        label="Save"
-                        class="full-width q-mt-sm"
-                        :loading="form.processing"
-                    />
-                </q-form>
+                <section class="settings__section">
+                    <h3 class="settings__title">Room</h3>
+                    <div class="settings__list" role="radiogroup" aria-label="Room">
+                        <button
+                            v-for="option in room_options"
+                            :key="option.value ?? 'none'"
+                            type="button"
+                            role="radio"
+                            class="settings__row"
+                            :class="{ 'settings__row--picked': option.value === form.room_id }"
+                            :aria-checked="option.value === form.room_id"
+                            @click="pick_room(option.value)"
+                        >
+                            <q-icon :name="option.value === null ? 'sym_r_block' : 'sym_r_meeting_room'" size="22px" />
+                            <span class="col ellipsis">{{ option.label }}</span>
+                            <q-icon v-if="option.value === form.room_id" name="sym_r_check" size="22px" class="settings__check" />
+                        </button>
+                    </div>
+                    <div v-if="form.errors.room_id" class="settings__error">{{ form.errors.room_id }}</div>
+                </section>
 
                 <!-- The board that drives the device -->
-                <section class="board-card q-mt-xl" aria-label="Board">
-                    <div class="row items-center no-wrap" style="gap: 14px">
-                        <span class="board-card__icon"><q-icon name="sym_r_developer_board" size="24px" /></span>
-                        <div class="col" style="min-width: 0">
-                            <div class="md-label text-muted">Board</div>
-                            <div class="md-title-small ellipsis">{{ device.board.name }}</div>
+                <section class="settings__section">
+                    <h3 class="settings__title">Board</h3>
+                    <div class="board-box">
+                        <div class="board-box__head">
+                            <span class="board-box__icon"><q-icon name="sym_r_developer_board" size="24px" /></span>
+                            <div class="col" style="min-width: 0">
+                                <div class="text-weight-medium ellipsis">{{ device.board.name }}</div>
+                                <div class="board-box__status" :class="{ 'board-box__status--online': device.is_online }">
+                                    <span class="board-box__dot" />
+                                    <span class="ellipsis">{{ board_status }}</span>
+                                </div>
+                            </div>
                         </div>
+
+                        <BoardCommands :board="device.board" :disabled="!device.is_online" />
+
+                        <dl class="board-box__facts">
+                            <div v-for="fact in board_facts" :key="fact.label" class="board-box__fact">
+                                <dt>{{ fact.label }}</dt>
+                                <dd class="ellipsis">{{ fact.value }}</dd>
+                            </div>
+                            <div class="board-box__fact">
+                                <dt>MAC address</dt>
+                                <dd class="board-box__mono ellipsis">{{ device.board.mac_address }}</dd>
+                                <q-btn
+                                    flat
+                                    round
+                                    dense
+                                    size="sm"
+                                    icon="sym_r_content_copy"
+                                    aria-label="Copy MAC address"
+                                    @click="copy_mac_address"
+                                />
+                            </div>
+                        </dl>
                     </div>
+                </section>
 
-                    <div class="board-card__status" :class="{ 'board-card__status--online': device.is_online }">
-                        <span class="board-card__dot" />
-                        {{ board_status }}
-                    </div>
-
-                    <BoardCommands :board="device.board" :disabled="!device.is_online" />
-
-                    <div class="board-card__facts">
-                        <div v-for="fact in board_facts" :key="fact.label" class="board-card__fact">
-                            <div class="md-label text-muted">{{ fact.label }}</div>
-                            <div class="text-weight-medium ellipsis">{{ fact.value }}</div>
-                        </div>
-                    </div>
-
-                    <div class="board-card__mac">
-                        <div class="col" style="min-width: 0">
-                            <div class="md-label text-muted">MAC address</div>
-                            <div class="board-card__mono ellipsis">{{ device.board.mac_address }}</div>
-                        </div>
-                        <q-btn flat round icon="sym_r_content_copy" aria-label="Copy MAC address" @click="copy_mac_address" />
-                    </div>
-
-                    <div v-if="board_devices.length" class="q-mt-md">
-                        <div class="md-label text-muted q-mb-sm">Also on this board</div>
-                        <div class="row" style="gap: 8px">
-                            <button
-                                v-for="other_device in board_devices"
-                                :key="other_device.uuid"
-                                type="button"
-                                class="md-chip"
-                                @click="emit('open-device', other_device.uuid)"
+                <section v-if="board_devices.length" class="settings__section">
+                    <h3 class="settings__title">Also on this board</h3>
+                    <div class="settings__list">
+                        <button
+                            v-for="other_device in board_devices"
+                            :key="other_device.uuid"
+                            type="button"
+                            class="settings__row"
+                            @click="emit('open-device', other_device.uuid)"
+                        >
+                            <span
+                                class="settings__row-icon"
+                                :class="`tone-${tone_of(other_device, device_types[other_device.type])}`"
                             >
-                                <q-icon :name="device_types[other_device.type]?.icon ?? 'sym_r_devices'" size="18px" />
-                                {{ other_device.name }}
-                            </button>
-                        </div>
+                                <q-icon :name="device_types[other_device.type]?.icon ?? 'sym_r_devices'" size="20px" />
+                            </span>
+                            <span class="col ellipsis">{{ other_device.name }}</span>
+                            <q-icon name="sym_r_chevron_right" size="22px" class="settings__check" />
+                        </button>
                     </div>
                 </section>
             </div>
@@ -505,7 +582,7 @@ const close = () => emit('update:modelValue', false);
     box-shadow: 0 12px 48px rgb(0 0 0 / 0.18);
 }
 
-:global(.body--dark) .device-panel {
+.body--dark .device-panel {
     background: var(--md-surface-container) !important;
 }
 
@@ -702,7 +779,7 @@ const close = () => emit('update:modelValue', false);
     background: var(--md-surface-container-highest);
 }
 
-:global(.body--dark) .round-action__swatch {
+.body--dark .round-action__swatch {
     border-color: var(--md-surface-container);
 }
 
@@ -733,89 +810,257 @@ const close = () => emit('update:modelValue', false);
     line-height: 1.1;
 }
 
-.board-card {
+/* Settings: labelled sections, picked rows tinted like the controls */
+.settings {
     display: flex;
     flex-direction: column;
-    gap: 16px;
-    padding: 20px;
+    gap: 28px;
+}
+
+.settings__title {
+    margin: 0 0 10px 4px;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.4;
+    color: var(--md-on-surface-variant);
+}
+
+.settings__name :deep(.q-field__control) {
+    height: 56px;
+    border-radius: 16px;
+}
+
+.settings__name :deep(.q-field__control::before),
+.settings__name :deep(.q-field__control::after) {
+    display: none;
+}
+
+.settings__name :deep(.q-field__native) {
+    font-size: 16px;
+    font-weight: 500;
+}
+
+.settings__list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px;
     border-radius: 24px;
     background: var(--md-surface-container-low);
 }
 
-:global(.body--dark) .board-card {
+.body--dark .settings__list {
     background: var(--md-surface-container-high);
 }
 
-.board-card__icon {
+.settings__row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 52px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 18px;
+    background: transparent;
+    color: var(--md-on-surface);
+    font: inherit;
+    font-size: 15px;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
+
+.settings__row:hover {
+    background: color-mix(in srgb, var(--md-on-surface) 6%, transparent);
+}
+
+.settings__row:focus-visible {
+    outline: 3px solid var(--md-primary);
+    outline-offset: -3px;
+}
+
+.settings__row > .q-icon:first-child {
+    color: var(--md-on-surface-variant);
+}
+
+.settings__row--picked,
+.settings__row--picked:hover {
+    background: var(--tone-container);
+    color: var(--tone-on-container);
+    font-weight: 500;
+}
+
+.settings__row--picked > .q-icon:first-child,
+.settings__row--picked .settings__check {
+    color: var(--tone-solid);
+}
+
+.settings__check {
+    color: var(--md-on-surface-variant);
+}
+
+.settings__row-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 36px;
+    height: 36px;
+    margin-left: -4px;
+    border-radius: 50%;
+    background: var(--tone-container);
+    color: var(--tone-on-container);
+}
+
+.settings__error {
+    margin: 8px 0 0 4px;
+    font-size: 13px;
+    color: var(--q-negative);
+}
+
+/* Colours: soft pastels, the picked one ringed */
+.tone-swatches {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.tone-swatch {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 1;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--tone-container);
+    color: var(--tone-on-container);
+    cursor: pointer;
+    transition:
+        transform 0.15s ease,
+        box-shadow 0.15s ease;
+}
+
+.body--dark .tone-swatch {
+    background: var(--tone-solid);
+    color: var(--tone-on-solid);
+}
+
+.tone-swatch:hover {
+    transform: scale(1.08);
+}
+
+.tone-swatch:focus-visible {
+    outline: 3px solid var(--md-primary);
+    outline-offset: 3px;
+}
+
+.tone-swatch--picked {
+    box-shadow:
+        0 0 0 3px var(--md-surface),
+        0 0 0 5px var(--tone-solid);
+}
+
+.body--dark .tone-swatch--picked {
+    box-shadow:
+        0 0 0 3px var(--md-surface-container),
+        0 0 0 5px var(--tone-solid);
+}
+
+/* The board: who it is, its commands and what it's made of */
+.board-box {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 16px;
+    border-radius: 24px;
+    background: var(--md-surface-container-low);
+}
+
+.body--dark .board-box {
+    background: var(--md-surface-container-high);
+}
+
+.board-box__head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+}
+
+.board-box__icon {
     display: grid;
     place-items: center;
     flex: none;
     width: 44px;
     height: 44px;
-    border-radius: 50%;
+    border-radius: 14px;
     background: var(--md-secondary-container);
     color: var(--md-on-secondary-container);
 }
 
-.board-card__status {
+.board-box__status {
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 14px;
+    margin-top: 2px;
+    font-size: 13px;
     color: var(--md-on-surface-variant);
 }
 
-.board-card__dot {
+.board-box__dot {
     flex: none;
-    width: 10px;
-    height: 10px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
     background: var(--md-outline);
 }
 
-.board-card__status--online .board-card__dot {
+.board-box__status--online .board-box__dot {
     background: #22c55e;
-    box-shadow: 0 0 0 4px color-mix(in srgb, #22c55e 25%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, #22c55e 25%, transparent);
 }
 
-.board-card__facts {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-}
-
-/* Model names like "WEMOS D1 mini" get the full width */
-.board-card__fact:first-child {
-    grid-column: 1 / -1;
-}
-
-.board-card__fact,
-.board-card__mac {
-    padding: 12px 14px;
-    border-radius: 16px;
+.board-box__facts {
+    margin: 0;
+    padding: 4px 16px;
+    border-radius: 18px;
     background: var(--md-surface);
 }
 
-:global(.body--dark) .board-card__fact,
-:global(.body--dark) .board-card__mac {
+.body--dark .board-box__facts {
     background: var(--md-surface-container-highest);
 }
 
-.board-card__fact > div + div {
-    margin-top: 2px;
-}
-
-.board-card__mac {
+.board-box__fact {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding-right: 6px;
+    gap: 12px;
+    min-height: 44px;
+    font-size: 14px;
 }
 
-.board-card__mono {
-    margin-top: 2px;
-    font-family: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, monospace;
+.board-box__fact + .board-box__fact {
+    border-top: 1px solid var(--md-outline-variant);
+}
+
+.board-box__fact dt {
+    flex: none;
+    color: var(--md-on-surface-variant);
+}
+
+.board-box__fact dd {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
     font-weight: 500;
-    letter-spacing: 0.02em;
+    text-align: right;
+}
+
+.board-box__fact .q-btn {
+    margin-right: -8px;
+}
+
+/* Small enough to fit whole on a phone */
+.board-box__mono {
+    font-family: ui-monospace, 'Cascadia Mono', 'SF Mono', Menlo, monospace;
+    font-size: 13px;
 }
 </style>

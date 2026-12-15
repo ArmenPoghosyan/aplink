@@ -100,6 +100,10 @@ const format_uptime = (seconds) => {
 // Wi-Fi signal strength in words, from its RSSI in dBm
 const signal_quality = (rssi) => (rssi >= -60 ? 'Strong' : rssi >= -70 ? 'Good' : rssi >= -80 ? 'Fair' : 'Weak');
 
+// Wi-Fi signal icon, from its RSSI in dBm
+const signal_icon = (rssi) =>
+    rssi >= -60 ? 'sym_r_network_wifi' : rssi >= -70 ? 'sym_r_network_wifi_3_bar' : rssi >= -80 ? 'sym_r_network_wifi_2_bar' : 'sym_r_network_wifi_1_bar';
+
 // A chip without a temperature sensor (the ESP32) sends no temperature
 const live_facts = computed(() => {
     const status = live_status.value;
@@ -109,57 +113,47 @@ const live_facts = computed(() => {
     }
 
     return [
-        { label: 'Wi-Fi network', value: status.ssid },
-        { label: 'Signal', value: `${signal_quality(status.rssi)} · ${status.rssi} dBm` },
-        { label: 'Uptime', value: format_uptime(status.uptime) },
+        { icon: 'sym_r_wifi', label: 'Wi-Fi network', value: status.ssid },
+        { icon: signal_icon(status.rssi), label: 'Signal', value: `${signal_quality(status.rssi)} · ${status.rssi} dBm` },
+        { icon: 'sym_r_timer', label: 'Uptime', value: format_uptime(status.uptime) },
         ...(status.temperature === undefined
             ? []
-            : [{ label: 'Chip temperature', value: `${Number(status.temperature).toFixed(1)} °C` }]),
+            : [{ icon: 'sym_r_thermostat', label: 'Chip temperature', value: `${Number(status.temperature).toFixed(1)} °C` }]),
     ];
 });
+
+const commands = [
+    { name: 'ping', label: 'Ping', icon: 'sym_r_network_ping', run: ping },
+    { name: 'status', label: 'Status', icon: 'sym_r_monitor_heart', run: show_status },
+    { name: 'restart', label: 'Restart', icon: 'sym_r_restart_alt', run: restart, danger: true },
+];
 </script>
 
 <template>
     <div class="board-commands">
         <div class="board-commands__actions">
-            <q-btn
-                outline
-                rounded
-                no-caps
-                color="primary"
-                icon="sym_r_network_ping"
-                label="Ping"
-                :loading="sending === 'ping'"
-                :disable="disabled || !!sending"
-                @click="ping"
-            />
-            <q-btn
-                outline
-                rounded
-                no-caps
-                color="primary"
-                icon="sym_r_monitor_heart"
-                label="Status"
-                :loading="sending === 'status'"
-                :disable="disabled || !!sending"
-                @click="show_status"
-            />
-            <q-btn
-                outline
-                rounded
-                no-caps
-                color="negative"
-                icon="sym_r_restart_alt"
-                label="Restart"
-                :loading="sending === 'restart'"
-                :disable="disabled || !!sending"
-                @click="restart"
-            />
+            <button
+                v-for="command in commands"
+                :key="command.name"
+                type="button"
+                class="command"
+                :class="{ 'command--danger tone-rose': command.danger, 'command--busy': sending === command.name }"
+                :disabled="disabled || !!sending"
+                @click="command.run"
+            >
+                <span class="command__icon">
+                    <q-spinner v-if="sending === command.name" size="22px" />
+                    <q-icon v-else :name="command.icon" size="22px" />
+                </span>
+                <span class="command__label">{{ command.label }}</span>
+            </button>
         </div>
 
+        <!-- What the board said about itself -->
         <dl v-if="live_facts.length" class="board-commands__facts">
             <div v-for="fact in live_facts" :key="fact.label" class="board-commands__fact">
-                <dt class="md-label text-muted">{{ fact.label }}</dt>
+                <q-icon :name="fact.icon" size="20px" class="board-commands__fact-icon" />
+                <dt>{{ fact.label }}</dt>
                 <dd class="ellipsis">{{ fact.value }}</dd>
             </div>
         </dl>
@@ -179,21 +173,111 @@ const live_facts = computed(() => {
     gap: 8px;
 }
 
-.board-commands__facts {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+/* A tonal square with its icon in a circle over its name */
+.command {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
     gap: 8px;
+    padding: 14px 8px 12px;
+    border: 0;
+    border-radius: 20px;
+    background: var(--md-surface);
+    color: var(--md-on-surface);
+    font: inherit;
+    cursor: pointer;
+    transition:
+        background-color 0.15s ease,
+        transform 0.15s ease;
+}
+
+.body--dark .command {
+    background: var(--md-surface-container-highest);
+}
+
+.command:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--md-primary) 10%, var(--md-surface));
+}
+
+.body--dark .command:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--md-primary) 14%, var(--md-surface-container-highest));
+}
+
+.command:active:not(:disabled) {
+    transform: scale(0.96);
+}
+
+.command:focus-visible {
+    outline: 3px solid var(--md-primary);
+    outline-offset: 2px;
+}
+
+.command:disabled {
+    cursor: not-allowed;
+}
+
+.command:disabled:not(.command--busy) {
+    opacity: 0.45;
+}
+
+.command__icon {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: var(--md-primary-container);
+    color: var(--md-on-primary-container);
+}
+
+.command--danger .command__icon {
+    background: var(--tone-container);
+    color: var(--tone-on-container);
+}
+
+.command__label {
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.board-commands__facts {
     margin: 0;
+    padding: 4px 16px;
+    border-radius: 18px;
+    background: var(--md-surface);
+}
+
+.body--dark .board-commands__facts {
+    background: var(--md-surface-container-highest);
 }
 
 .board-commands__fact {
-    padding: 12px 16px;
-    border-radius: 16px;
-    background: var(--md-surface-container-high);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    font-size: 14px;
+}
+
+.board-commands__fact + .board-commands__fact {
+    border-top: 1px solid var(--md-outline-variant);
+}
+
+.board-commands__fact-icon {
+    flex: none;
+    color: var(--md-on-surface-variant);
+}
+
+.board-commands__fact dt {
+    flex: none;
+    color: var(--md-on-surface-variant);
 }
 
 .board-commands__fact dd {
-    margin: 2px 0 0;
+    flex: 1;
+    min-width: 0;
+    margin: 0;
     font-weight: 500;
+    text-align: right;
 }
 </style>

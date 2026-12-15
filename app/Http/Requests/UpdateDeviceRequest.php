@@ -36,6 +36,9 @@ class UpdateDeviceRequest extends FormRequest
 				'integer',
 				Rule::exists('rooms', 'id')->where('home_id', $device->board->home_id),
 			],
+
+			//* None: the colour of its type
+			'tone'		=> ['sometimes', 'nullable', Rule::in(config('device.tones'))],
 		];
 	}
 }
