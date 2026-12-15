@@ -1,5 +1,6 @@
 <script setup>
 import { router } from '@inertiajs/vue3';
+import { fabGoogle } from '@quasar/extras/fontawesome-v7';
 import { useQuasar } from 'quasar';
 import SectionCard from '@/Components/SectionCard.vue';
 
@@ -11,6 +12,10 @@ defineProps({
 });
 
 const $q = useQuasar();
+
+// Google's apps, like Google Home, take people back to googleusercontent.com.
+// Any other app shows its first letter.
+const is_google = (app) => /(^|\.)googleusercontent\.com$/.test(app.host ?? '');
 
 const revoke_access = (app) => {
     $q.dialog({
@@ -42,7 +47,10 @@ const revoke_access = (app) => {
         <q-list v-else bordered separator class="rounded-borders">
             <q-item v-for="app in connected_applications" :key="app.token_id" class="q-py-md">
                 <q-item-section avatar>
-                    <q-avatar rounded color="primary" text-color="white">
+                    <q-avatar v-if="is_google(app)" rounded class="app-icon--google">
+                        <q-icon :name="fabGoogle" size="22px" />
+                    </q-avatar>
+                    <q-avatar v-else rounded color="primary" text-color="white">
                         {{ app.client_name.charAt(0).toUpperCase() }}
                     </q-avatar>
                 </q-item-section>
@@ -59,3 +67,11 @@ const revoke_access = (app) => {
         </q-list>
     </SectionCard>
 </template>
+
+<style scoped>
+/* Google's G in its blue, on a plain tile */
+.app-icon--google {
+    background: var(--md-surface-container-highest);
+    color: #4285f4;
+}
+</style>

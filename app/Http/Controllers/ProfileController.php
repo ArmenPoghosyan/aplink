@@ -34,6 +34,8 @@ class ProfileController extends Controller
             ->map(fn (Token $token) => [
                 'token_id' => $token->id,
                 'client_name' => $token->client->name,
+                // Where it takes people back to after they let it in, which tells known apps apart
+                'host' => parse_url($token->client->redirect_uris[0] ?? '', PHP_URL_HOST),
                 'scopes' => $token->scopes,
                 'created_at' => $token->created_at,
             ])

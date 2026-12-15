@@ -16,10 +16,13 @@ class ConnectedApplicationsTest extends TestCase
 
     public function test_an_application_linked_from_a_consent_screen_is_listed_once(): void
     {
-        $user = User::factory()->create();
+        $user = $this->user();
 
         // Made with passport:client, so it has no owner, like Google's
-        $google = Client::factory()->create(['name' => 'Google Smart Home']);
+        $google = Client::factory()->create([
+            'name' => 'Google Smart Home',
+            'redirect_uris' => ['https://oauth-redirect.googleusercontent.com/r/aplink'],
+        ]);
         $personal = Client::factory()->asPersonalAccessTokenClient()->create();
 
         // Linked twice, and a personal access token besides
@@ -31,12 +34,13 @@ class ConnectedApplicationsTest extends TestCase
             ->get('/profile')
             ->assertInertia(fn (Assert $page) => $page
                 ->has('connectedApplications', 1)
-                ->where('connectedApplications.0.client_name', 'Google Smart Home'));
+                ->where('connectedApplications.0.client_name', 'Google Smart Home')
+                ->where('connectedApplications.0.host', 'oauth-redirect.googleusercontent.com'));
     }
 
     public function test_revoking_an_application_revokes_all_of_its_tokens(): void
     {
-        $user = User::factory()->create();
+        $user = $this->user();
         $google = Client::factory()->create();
         $first = $this->token($user, $google);
         $second = $this->token($user, $google);
@@ -47,6 +51,12 @@ class ConnectedApplicationsTest extends TestCase
 
         $this->assertTrue($first->fresh()->revoked);
         $this->assertTrue($second->fresh()->revoked);
+    }
+
+    // User has no factory
+    private function user(): User
+    {
+        return User::create(['name' => 'Ann', 'email' => 'ann@example.com', 'password' => 'password']);
     }
 
     private function token(User $user, Client $client): Token
