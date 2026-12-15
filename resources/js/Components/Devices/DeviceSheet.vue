@@ -208,11 +208,22 @@ watch([() => props.modelValue, () => props.device?.uuid], ([open], [was_open]) =
 // The panel shows a picked colour straight away, before the server has it
 const tone = computed(() => tone_of(view.value === 'settings' ? form : props.device, device_type.value));
 
-// Each change is sent on its own, so one doesn't cancel another on its way
+// Each change is sent on its own, so one doesn't cancel another on its way.
+// A picked room or colour the server refuses goes back to the device's own;
+// a typed name stays to be corrected.
 const save = (fields, on_success) =>
     form.transform((data) => Object.fromEntries(fields.map((field) => [field, data[field]]))).patch(
         route('devices.update', props.device.uuid),
-        { async: true, preserveScroll: true, preserveState: true, only: ['devices'], onSuccess: on_success },
+        {
+            async: true,
+            preserveScroll: true,
+            preserveState: true,
+            only: ['devices'],
+            onSuccess: on_success,
+            onError: () => {
+                fields.filter((field) => field !== 'name').forEach((field) => (form[field] = props.device[field]));
+            },
+        },
     );
 
 const name_changed = computed(() => form.name.trim() !== props.device.name);
@@ -481,6 +492,7 @@ use_back_button(
                             <q-icon v-if="name === tone" name="sym_r_check" size="20px" />
                         </button>
                     </div>
+                    <div v-if="form.errors.tone" class="settings__error">{{ form.errors.tone }}</div>
                 </section>
 
                 <section class="settings__section">
