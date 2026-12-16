@@ -26,6 +26,9 @@ class AutomationTest extends TestCase
     {
         parent::setUp();
 
+        // As on the server: the automations come back from a cache that stores them as text
+        config(['cache.default' => 'database']);
+
         DB::table('abilities')->insertOrIgnore([
             ['id' => Consts::ABILITY_ON_OFF, 'field' => 'on_off'],
             ['id' => Consts::ABILITY_BRIGHTNESS, 'field' => 'brightness'],

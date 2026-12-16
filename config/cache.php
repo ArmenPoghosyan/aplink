@@ -140,6 +140,8 @@ return [
         \App\Models\BoardChannel::class,
         \App\Models\Device::class,
         \App\Models\Room::class,
+        // Automation::enabled_in_home() - a home's automations that are on
+        \App\Models\Automation::class,
     ],
 
 ];
