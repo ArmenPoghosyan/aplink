@@ -99,6 +99,28 @@ class McpServerTest extends TestCase
             ->assertHeader('WWW-Authenticate');
     }
 
+    public function test_an_assistant_sends_the_user_to_log_in_before_the_consent_screen(): void
+    {
+        // On the live server the website and the boards share a domain
+        config(['app.devices_domain' => parse_url(config('app.url'), PHP_URL_HOST)]);
+
+        $redirect_uri = 'https://oauth-redirect.googleusercontent.com/r/custom-mcp';
+        $client_id = $this->postJson('/oauth/register', ['client_name' => 'Gemini', 'redirect_uris' => [$redirect_uri]])
+            ->assertCreated()
+            ->json('client_id');
+
+        $this->get('/oauth/authorize?' . http_build_query([
+            'response_type' => 'code',
+            'client_id' => $client_id,
+            'redirect_uri' => $redirect_uri,
+            'scope' => 'mcp:use',
+            'resource' => url('/mcp'),
+            'code_challenge' => str_repeat('a', 43),
+            'code_challenge_method' => 'S256',
+            'state' => 'state',
+        ]))->assertRedirect(route('login'));
+    }
+
     public function test_only_a_token_granted_for_mcp_reaches_the_tools(): void
     {
         $list_devices = ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => 'list-devices']];
