@@ -10,6 +10,9 @@
     RewriteCond %{HTTP:Connection} upgrade [NC]
     RewriteRule ^/?(.*) ws://localhost:8080/$1 [P,L]
 
+    # Handle Reverb's HTTP API, which the app broadcasts through (POST /apps/{id}/events)
+    RewriteRule ^apps/(.*)$ http://localhost:8080/apps/$1 [P,L]
+
     # Handle Authorization Header
     RewriteCond %{HTTP:Authorization} .
     RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
