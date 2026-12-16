@@ -291,6 +291,7 @@ return [
 		Modes::LIGHT_EFFECT_ARCADE				=> 'Arcade',
 		Modes::LIGHT_EFFECT_STADIUM_WAVE		=> 'Stadium Wave',
 		Modes::LIGHT_EFFECT_CHAMPAGNE			=> 'Champagne',
+		Modes::LIGHT_EFFECT_TWINKLE_FOX		=> 'Twinkle Fox',
 		Modes::LIGHT_EFFECT_PARTY_FLOW			=> 'Party Flow',
 		Modes::LIGHT_EFFECT_PARTY_NOISE			=> 'Party Noise',
 		Modes::LIGHT_EFFECT_OCEAN_FLOW			=> 'Ocean Flow',

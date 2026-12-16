@@ -313,4 +313,5 @@ class Modes
 	const LIGHT_EFFECT_SAPPHIRE			= 298;
 	const LIGHT_EFFECT_RUBY				= 299;
 	const LIGHT_EFFECT_AMBER			= 300;
+	const LIGHT_EFFECT_TWINKLE_FOX		= 301;
 }
