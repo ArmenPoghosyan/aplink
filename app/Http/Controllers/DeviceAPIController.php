@@ -35,10 +35,10 @@ class DeviceAPIController extends Controller
 			'devices.*.abilities'	=> 'required|array',
 			'devices.*.abilities.*'	=> 'required|integer|exists:abilities,id',
 
-			//* The settings each mode ability supports: {"effect": [1, 2, ...]}
+			//* The settings each mode ability supports: {"effect": [1, 2, ...]}, 16-bit numbers
 			'devices.*.modes'		=> 'sometimes|array',
 			'devices.*.modes.*'		=> 'array',
-			'devices.*.modes.*.*'	=> 'integer|between:1,255',
+			'devices.*.modes.*.*'	=> 'integer|between:1,65535',
 
 			'devices.*.state'		=> 'required|array',
 		]);
