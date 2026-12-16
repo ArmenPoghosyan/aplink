@@ -4,14 +4,18 @@
 // whole board is saved: its name and whether it's on, the blocks with their
 // settings and places, the wires, where it was scrolled and zoomed to, and the
 // grid snap. Only the home's owners change it, the others in the home see it.
+// It can go full screen. Groups outline blocks with a title and a description,
+// and moving a group moves the blocks inside it.
 import { computed, markRaw, onBeforeUnmount, provide, ref, toRef, watch } from 'vue';
-import { Panel, VueFlow, useVueFlow } from '@vue-flow/core';
+import { Panel, VueFlow, isMacOs, useVueFlow } from '@vue-flow/core';
 import { Background } from '@vue-flow/background';
+import { useQuasar } from 'quasar';
 import { useStore } from 'vuex';
 import '@vue-flow/core/dist/style.css';
 import BoardWire from '@/Components/Automations/BoardWire.vue';
 import ConditionBlock from '@/Components/Automations/ConditionBlock.vue';
 import DeviceBlock from '@/Components/Automations/DeviceBlock.vue';
+import GroupBlock from '@/Components/Automations/GroupBlock.vue';
 import SetStateBlock from '@/Components/Automations/SetStateBlock.vue';
 import MdSwitch from '@/Components/MdSwitch.vue';
 import { GRID, block_defaults, block_id, can_wire } from '@/composables/use_automations';
@@ -29,6 +33,7 @@ const props = defineProps({
     },
 });
 
+const $q = useQuasar();
 const store = useStore();
 
 provide('editable', toRef(props, 'editable'));
@@ -41,6 +46,7 @@ const node_types = {
     device: markRaw(DeviceBlock),
     condition: markRaw(ConditionBlock),
     set_state: markRaw(SetStateBlock),
+    group: markRaw(GroupBlock),
 };
 const edge_types = { wire: markRaw(BoardWire) };
 
@@ -52,12 +58,16 @@ const {
     addEdges,
     removeEdges,
     findNode,
+    updateNode,
     getHandleConnections,
     screenToFlowCoordinate,
     zoomIn,
     zoomOut,
     fitView,
     onConnect,
+    onNodeDragStart,
+    onNodeDrag,
+    onNodeDragStop,
 } = useVueFlow();
 
 // The board as it's saved, as text, so two boards compare at a glance
@@ -85,13 +95,20 @@ const serialize = ({ blocks, wires, view, name, is_enabled, snap }) =>
 // The board's own copies, as it changes them in place
 const copy = (value) => JSON.parse(JSON.stringify(value));
 
-const start_blocks = copy(props.automation.blocks);
+// Groups lie under the other blocks and the wires, also when they're picked
+// (Vue Flow lifts a picked block by 1000)
+const GROUP_Z = -2000;
+const layered = (block) => (block.type === 'group' ? { ...block, zIndex: GROUP_Z } : block);
+
+const start_blocks = copy(props.automation.blocks).map(layered);
 const start_wires = copy(props.automation.wires).map((wire) => ({ ...wire, type: 'wire' }));
 const start_view = props.automation.viewport ?? { x: 0, y: 0, zoom: 1 };
 
 const name = ref(props.automation.name);
 const is_enabled = ref(props.automation.is_enabled);
 const snap = ref(props.automation.snap);
+
+provide('snap', snap);
 
 const board = computed(() =>
     serialize({
@@ -206,6 +223,76 @@ onConnect((connection) => {
     });
 });
 
+// Moving a group moves the blocks that are wholly inside it, by as much as the
+// block being dragged moves. Blocks dragged along anyway are left to Vue Flow.
+const is_inside = (block, group) =>
+    block.position.x >= group.position.x &&
+    block.position.y >= group.position.y &&
+    block.position.x + block.dimensions.width <= group.position.x + group.dimensions.width &&
+    block.position.y + block.dimensions.height <= group.position.y + group.dimensions.height;
+
+let carried = [];
+let grabbed_from = null;
+
+onNodeDragStart(({ node, nodes: dragged }) => {
+    const groups = dragged.filter((block) => block.type === 'group');
+    const dragged_ids = new Set(dragged.map((block) => block.id));
+
+    grabbed_from = { ...node.position };
+    carried = nodes.value
+        .filter((block) => !dragged_ids.has(block.id) && groups.some((group) => is_inside(block, group)))
+        .map((block) => ({ id: block.id, from: { ...block.position } }));
+});
+
+onNodeDrag(({ node }) => {
+    const moved = { x: node.position.x - grabbed_from.x, y: node.position.y - grabbed_from.y };
+
+    for (const { id, from } of carried) {
+        updateNode(id, { position: { x: from.x + moved.x, y: from.y + moved.y } });
+    }
+});
+
+onNodeDragStop(() => {
+    carried = [];
+});
+
+// Full screen: the board covers the page, and where the browser lets it, the
+// browser's own bars go too. The whole page goes full screen rather than the
+// board, so its menus and pickers still open over it.
+const full_screen = ref(false);
+
+function toggle_full_screen() {
+    full_screen.value = !full_screen.value;
+
+    // Not every phone lets a page go full screen: there the board still covers it
+    const browser = full_screen.value ? $q.fullscreen.request() : $q.fullscreen.exit();
+
+    browser.catch(() => {});
+}
+
+// Esc ends the browser's full screen, and the board's with it
+watch(
+    () => $q.fullscreen.isActive,
+    (active) => {
+        if (!active) {
+            full_screen.value = false;
+        }
+    },
+);
+
+onBeforeUnmount(() => {
+    if ($q.fullscreen.isActive) {
+        $q.fullscreen.exit().catch(() => {});
+    }
+});
+
+// With a mouse, dragging on the empty board draws a box that picks every block
+// it touches, to move or remove them together, and the right or middle button
+// moves the board. With a finger, dragging moves the board.
+const has_mouse = window.matchMedia('(pointer: fine)').matches;
+const select_on_drag = computed(() => props.editable && has_mouse);
+const add_key = isMacOs() ? '⌘' : 'Ctrl';
+
 // The home's devices, to add to the board
 const devices = computed(() => store.getters['devices/in_home'](props.automation.home_uuid));
 const icon_of = (device) => store.getters['catalog/type_of'](device).icon;
@@ -214,6 +301,8 @@ const board_el = ref(null);
 let added = 0;
 
 const to_grid = (value) => (snap.value ? Math.round(value / GRID) * GRID : value);
+const grid_down = (value) => (snap.value ? Math.floor(value / GRID) * GRID : Math.round(value));
+const grid_up = (value) => (snap.value ? Math.ceil(value / GRID) * GRID : Math.round(value));
 
 // A new block goes in the upper middle of what's on screen, each one a step
 // apart from the one added before, so they don't land on top of each other
@@ -222,17 +311,47 @@ function add_block(type, data = {}) {
     const middle = screenToFlowCoordinate({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 3 });
     const step = (added++ % 6) * GRID;
 
-    addNodes({
-        id: block_id(type),
-        type,
-        position: { x: to_grid(middle.x - 140 + step), y: to_grid(middle.y - 60 + step) },
-        data: { ...block_defaults[type](), ...data },
-    });
+    addNodes(
+        layered({
+            id: block_id(type),
+            type,
+            position: { x: to_grid(middle.x - 140 + step), y: to_grid(middle.y - 60 + step) },
+            data: { ...block_defaults[type](), ...data },
+        }),
+    );
+}
+
+// Room around the blocks a group outlines, and above them for its title and description
+const GROUP_PADDING = GRID;
+const GROUP_HEADER = GRID * 4;
+
+// A new group outlines the picked blocks, or else is an empty one in the middle
+function add_group() {
+    const picked = nodes.value.filter((block) => block.selected);
+
+    if (!picked.length) {
+        add_block('group');
+        return;
+    }
+
+    const left = grid_down(Math.min(...picked.map((block) => block.position.x)) - GROUP_PADDING);
+    const top = grid_down(Math.min(...picked.map((block) => block.position.y)) - GROUP_PADDING - GROUP_HEADER);
+    const right = grid_up(Math.max(...picked.map((block) => block.position.x + block.dimensions.width)) + GROUP_PADDING);
+    const bottom = grid_up(Math.max(...picked.map((block) => block.position.y + block.dimensions.height)) + GROUP_PADDING);
+
+    addNodes(
+        layered({
+            id: block_id('group'),
+            type: 'group',
+            position: { x: left, y: top },
+            data: { ...block_defaults.group(), width: right - left, height: bottom - top },
+        }),
+    );
 }
 </script>
 
 <template>
-    <div class="automation-editor">
+    <div class="automation-editor" :class="{ 'automation-editor--full': full_screen }">
         <div class="automation-toolbar">
             <q-btn
                 flat
@@ -269,6 +388,16 @@ function add_block(type, data = {}) {
                 <q-tooltip>{{ snap ? 'Blocks snap to the grid' : 'Blocks move freely' }}</q-tooltip>
             </q-btn>
 
+            <q-btn
+                flat
+                round
+                :icon="full_screen ? 'sym_r_fullscreen_exit' : 'sym_r_fullscreen'"
+                :aria-label="full_screen ? 'Leave full screen' : 'Full screen'"
+                @click="toggle_full_screen"
+            >
+                <q-tooltip>{{ full_screen ? 'Leave full screen' : 'Full screen' }}</q-tooltip>
+            </q-btn>
+
             <div class="automation-toolbar__switch">
                 <span>{{ is_enabled ? 'On' : 'Off' }}</span>
                 <MdSwitch v-model="is_enabled" label="Automation on" :disabled="!editable" />
@@ -291,6 +420,8 @@ function add_block(type, data = {}) {
                 :nodes-connectable="editable"
                 :elements-selectable="editable"
                 :delete-key-code="editable ? ['Backspace', 'Delete'] : null"
+                :selection-on-drag="select_on_drag"
+                :pan-on-drag="select_on_drag ? [1, 2] : true"
                 :zoom-on-double-click="false"
             >
                 <Background :gap="GRID" :size="1.6" />
@@ -319,6 +450,13 @@ function add_block(type, data = {}) {
                     </q-btn>
                     <q-btn unelevated rounded no-caps class="btn-tonal" icon="sym_r_rule" label="Condition" @click="add_block('condition')" />
                     <q-btn unelevated rounded no-caps class="btn-tonal" icon="sym_r_bolt" label="Set State" @click="add_block('set_state')" />
+                    <q-btn unelevated rounded no-caps class="btn-tonal" icon="sym_r_crop_free" label="Group" @click="add_group">
+                        <q-tooltip>Outline the picked blocks with a title and a description</q-tooltip>
+                    </q-btn>
+                </Panel>
+
+                <Panel v-if="select_on_drag" position="bottom-left" class="automation-board__hint">
+                    Draw a box around blocks to pick them · {{ add_key }}+click adds one · right-drag moves the board
                 </Panel>
 
                 <Panel position="bottom-right" class="automation-board__zoom">
@@ -402,6 +540,23 @@ function add_block(type, data = {}) {
     }
 }
 
+/* Full screen: over the app's header and navigation, clear of a phone's notch */
+.automation-editor--full {
+    position: fixed;
+    inset: 0;
+    z-index: 4000;
+    gap: 8px;
+    padding: max(8px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+        max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    background: var(--md-surface);
+}
+
+.automation-editor--full .automation-board {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+}
+
 .automation-board__add {
     display: flex;
     flex-wrap: wrap;
@@ -415,6 +570,15 @@ function add_block(type, data = {}) {
     border-radius: 24px;
     background: var(--md-surface);
     box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
+}
+
+.automation-board__hint {
+    padding: 6px 12px;
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--md-surface) 85%, transparent);
+    color: var(--md-on-surface-variant);
+    font-size: 12px;
+    pointer-events: none;
 }
 
 .automation-board__empty {
@@ -443,6 +607,12 @@ function add_block(type, data = {}) {
 
 .automation-board .vue-flow__node {
     border-radius: 24px;
+}
+
+/* A group lets the pointer through, but for its header and edges. Vue Flow
+   sets the node's pointer-events itself, so this needs !important. */
+.automation-board .vue-flow__node-group {
+    pointer-events: none !important;
 }
 
 /* Round, on the block's edge (Vue Flow centres them there) */

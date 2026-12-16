@@ -89,6 +89,37 @@ class AutomationTest extends TestCase
             ->assertJsonPath('automation.is_enabled', true);
     }
 
+    public function test_a_group_outlines_blocks_and_changes_nothing_they_do(): void
+    {
+        $automation = $this->flat->automations()->create(['name' => 'Warm evening']);
+
+        $board = $this->warm_board();
+        $board['blocks'][] = $this->block('evening', 'group', [
+            'title'			=> 'In the evening',
+            'description'	=> "When it's warm, the lamp comes on",
+            'width'			=> 480,
+            'height'		=> 312,
+        ]);
+
+        $this->actingAs($this->ann)
+            ->patchJson(route('automations.update', $automation), $board)
+            ->assertOk()
+            ->assertJsonPath('automation.blocks.3.data.title', 'In the evening')
+            ->assertJsonPath('automation.blocks.3.data.width', 480);
+
+        $board['blocks'][3]['data']['width'] = 40;
+
+        $this->actingAs($this->ann)
+            ->patchJson(route('automations.update', $automation), $board)
+            ->assertJsonValidationErrors('blocks.3.data.width');
+
+        MQTT::shouldReceive('publish')->once();
+
+        $this->sensor->save_states(['temperature' => 24]);
+        $this->sensor->save_states(['temperature' => 26]);
+        $this->assertTrue($this->lamp->fresh()->get_states()['on_off']);
+    }
+
     public function test_a_guest_sees_the_automations_but_cannot_change_them(): void
     {
         $bob = $this->user('bob@example.com');

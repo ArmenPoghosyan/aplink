@@ -1,0 +1,1 @@
+import{i as e}from"./app-c8xddKGe.js";function t(t){return t.response?.status===422?Object.fromEntries(Object.entries(t.response.data.errors??{}).map(([e,t])=>[e,t[0]])):(e.create({type:`negative`,message:t.response?.data?.message??`Couldn't save. Try again.`}),{})}export{t};

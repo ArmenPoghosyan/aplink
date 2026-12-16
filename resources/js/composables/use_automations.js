@@ -78,6 +78,8 @@ export const block_defaults = {
     device: () => ({ device: null }),
     condition: () => ({ operator: '=', value: null }),
     set_state: () => ({ device: null, state: {} }),
+    // A size on the grid
+    group: () => ({ title: '', description: '', width: GRID * 20, height: GRID * 13 }),
 };
 
 // Unique on the board, also without a secure context for crypto.randomUUID()

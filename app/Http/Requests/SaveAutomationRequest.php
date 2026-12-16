@@ -14,8 +14,8 @@ use Illuminate\Validation\Rule;
  */
 class SaveAutomationRequest extends FormRequest
 {
-	//* The kinds of blocks on a board
-	const BLOCK_TYPES = ['device', 'condition', 'set_state'];
+	//* The kinds of blocks on a board. A group is an outline with a title around other blocks.
+	const BLOCK_TYPES = ['device', 'condition', 'set_state', 'group'];
 
 	/**
 	 * Determine if the user is authorized to make this request.
@@ -60,12 +60,17 @@ class SaveAutomationRequest extends FormRequest
 			'blocks.*.position'		=> 'required|array:x,y',
 			'blocks.*.position.x'	=> 'required|numeric',
 			'blocks.*.position.y'	=> 'required|numeric',
-			'blocks.*.data'			=> 'present|array:device,operator,value,state',
+			'blocks.*.data'			=> 'present|array:device,operator,value,state,title,description,width,height',
 			//* A Device block shows one of the home's devices. A Set State block may not have one yet.
 			'blocks.*.data.device'	=> ['nullable', 'required_if:blocks.*.type,device', 'string', Rule::in($devices->keys())],
 			'blocks.*.data.operator'	=> ['nullable', Rule::in(Automation::OPERATORS)],
 			'blocks.*.data.value'	=> ['nullable', $this->switch_or_number(...)],
 			'blocks.*.data.state'	=> 'nullable|array',
+			//* A group's title, description and size
+			'blocks.*.data.title'		=> 'nullable|string|max:255',
+			'blocks.*.data.description'	=> 'nullable|string|max:2000',
+			'blocks.*.data.width'		=> 'nullable|numeric|between:120,20000',
+			'blocks.*.data.height'		=> 'nullable|numeric|between:120,20000',
 
 			'wires'					=> 'sometimes|array|max:400',
 			'wires.*'				=> 'array:id,source,sourceHandle,target,targetHandle',

@@ -14,9 +14,12 @@ use Illuminate\Support\Facades\Cache;
  * true, the Set State blocks wired to the condition's "then" output set their device's
  * states; the moment it turns false, those wired to its "else" output.
  *
+ * Groups only outline blocks on the board, with a title and a description.
+ *
  * Blocks: [{id, type: "device", position: {x, y}, data: {device: <uuid>}},
  *          {id, type: "condition", position, data: {operator: ">", value: 25}},
- *          {id, type: "set_state", position, data: {device: <uuid>, state: {on: true}}}]
+ *          {id, type: "set_state", position, data: {device: <uuid>, state: {on: true}}},
+ *          {id, type: "group", position, data: {title, description, width, height}}]
  * Wires: [{id, source: <block id>, sourceHandle: <state field>, "out" (then) or "else", target: <block id>, targetHandle: "in"}]
  */
 class Automation extends Model

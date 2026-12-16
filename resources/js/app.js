@@ -5,7 +5,7 @@ import './bootstrap';
 
 import { createInertiaApp } from '@inertiajs/vue3';
 import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
-import { Dark, Dialog, LocalStorage, Notify, Quasar } from 'quasar';
+import { AppFullscreen, Dark, Dialog, LocalStorage, Notify, Quasar } from 'quasar';
 import icon_set from 'quasar/icon-set/material-symbols-rounded';
 import { createApp, h } from 'vue';
 import { ZiggyVue } from '../../vendor/tightenco/ziggy';
@@ -31,7 +31,7 @@ createInertiaApp({
             .use(store)
             .use(ZiggyVue)
             .use(Quasar, {
-                plugins: { Dark, Dialog, LocalStorage, Notify },
+                plugins: { AppFullscreen, Dark, Dialog, LocalStorage, Notify },
                 iconSet: icon_set,
                 config: {
                     notify: { position: 'top', timeout: 2500 },
