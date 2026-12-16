@@ -3,8 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Helpers\DeviceCatalog;
-use App\Http\Resources\{BoardResource, DeviceResource, HomeResource, RoomResource};
-use App\Models\{Device, Room};
+use App\Http\Resources\{AutomationResource, BoardResource, DeviceResource, HomeResource, RoomResource};
+use App\Models\{Automation, Device, Room};
 use Illuminate\Http\{JsonResponse, Request};
 
 class InitController extends Controller
@@ -41,6 +41,9 @@ class InitController extends Controller
 					->with('abilities', 'states', 'room', 'board.home', 'board.channel')
 					->orderByRaw('devices.position IS NULL, devices.position, devices.name')
 					->get()
+			)->resolve($request),
+			'automations'		=> AutomationResource::collection(
+				Automation::whereIn('home_id', $home_ids)->with('home')->orderBy('name')->get()
 			)->resolve($request),
 			'boards'			=> BoardResource::collection(
 				$user->boards()->with('home', 'channel')->orderBy('name')->get()

@@ -69,6 +69,12 @@ class Home extends Model
 		return $this->hasMany(Board::class);
 	}
 
+	/** @return HasMany */
+	public function automations()
+	{
+		return $this->hasMany(Automation::class);
+	}
+
 	/** @return HasManyThrough */
 	public function devices()
 	{

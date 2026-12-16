@@ -105,7 +105,8 @@ class Device extends Model
 	 *
 	 * If the states are already loaded they are updated in place,
 	 * so reading them afterwards doesn't need another query. The open
-	 * web pages, except the one that asked for it, are told.
+	 * web pages, except the one that asked for it, are told. Then the
+	 * home's automations that read the device run.
 	 *
 	 * @param array<string, mixed> $state e.g. ['brightness' => 20]
 	 * @return \Illuminate\Support\Collection the saved state, converted to its types
@@ -117,6 +118,10 @@ class Device extends Model
 		if ($state->isEmpty()) {
 			return $state;
 		}
+
+		//* The automations that read the device compare its states before and after
+		$automations	= Automation::watching($this);
+		$before			= $automations->isEmpty() ? null : $this->get_states();
 
 		DeviceState::upsert(
 			$state->map(fn($value, $field) => ['device_id' => $this->id, 'field' => $field, 'value' => $value])->values()->all(),
@@ -135,7 +140,18 @@ class Device extends Model
 			$this->setRelation('states', $states->values());
 		}
 
-		broadcast(new DeviceStateChanged($this, $state->all()))->toOthers();
+		$event = new DeviceStateChanged($this, $state->all());
+
+		//* The page that made a change shows it already, but not what an automation changed
+		if (Automation::is_running()) {
+			broadcast($event);
+		} else {
+			broadcast($event)->toOthers();
+		}
+
+		foreach ($automations as $automation) {
+			$automation->run($this, $before, $state);
+		}
 
 		return $state;
 	}

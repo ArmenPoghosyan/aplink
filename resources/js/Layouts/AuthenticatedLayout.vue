@@ -44,6 +44,12 @@ const nav_items = computed(() =>
             routes: ['dashboard', 'homes.show'],
         },
         current_home.value && {
+            label: 'Automations',
+            icon: 'sym_r_account_tree',
+            url: route('automations.index'),
+            routes: ['automations.index', 'automations.edit'],
+        },
+        current_home.value && {
             label: 'Boards',
             icon: 'sym_r_developer_board',
             url: route('boards.index'),

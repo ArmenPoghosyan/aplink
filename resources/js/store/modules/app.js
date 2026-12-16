@@ -66,6 +66,7 @@ export default {
             commit('homes/set', data, { root: true });
             commit('devices/set_all', data.devices, { root: true });
             commit('boards/set_all', data.boards, { root: true });
+            commit('automations/set_all', data.automations, { root: true });
             commit('set_loaded', true);
 
             dispatch('listen', data);

@@ -34,9 +34,10 @@ class UpdateDeviceStateRequest extends FormRequest
 	 *
 	 * @param Device $device
 	 * @param string $key e.g. "state"
+	 * @param bool $required false to accept no fields at all
 	 * @return array<string, array<mixed>>
 	 */
-	public static function state_rules(Device $device, string $key): array
+	public static function state_rules(Device $device, string $key, bool $required = true): array
 	{
 		$fields	= $device->abilities->mapWithKeys(fn(Ability $ability) => [
 			$ability->id => Ability::get_ability_field($ability->id),
@@ -44,7 +45,7 @@ class UpdateDeviceStateRequest extends FormRequest
 
 		//* Only the fields of the device's own abilities are accepted
 		$rules = [
-			$key	=> ['required', 'array:' . $fields->implode(',')],
+			$key	=> [$required ? 'required' : 'present', 'array:' . $fields->implode(',')],
 		];
 
 		foreach ($fields as $ability_id => $field) {

@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AutomationController;
 use App\Http\Controllers\BoardController;
 use App\Http\Controllers\ConnectedApplicationController;
 use App\Http\Controllers\DeviceController;
@@ -35,6 +36,12 @@ Route::middleware(['auth', 'verified'])->group(function () {
 		Route::patch('/devices/state', [DeviceController::class, 'states'])->name('devices.states');
 		Route::patch('/devices/{device:uuid}', [DeviceController::class, 'update'])->name('devices.update');
 		Route::patch('/devices/{device:uuid}/state', [DeviceController::class, 'state'])->name('devices.state');
+
+		Route::get('/automations', [AutomationController::class, 'index'])->name('automations.index');
+		Route::get('/automations/{automation:uuid}', [AutomationController::class, 'edit'])->name('automations.edit');
+		Route::post('/homes/{home}/automations', [AutomationController::class, 'store'])->name('homes.automations.store');
+		Route::patch('/automations/{automation:uuid}', [AutomationController::class, 'update'])->name('automations.update');
+		Route::delete('/automations/{automation:uuid}', [AutomationController::class, 'destroy'])->name('automations.destroy');
 
 		Route::get('/boards', [BoardController::class, 'index'])->name('boards.index');
 		Route::post('/boards/{board:uuid}/ping', [BoardController::class, 'ping'])->name('boards.ping');
