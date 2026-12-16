@@ -599,10 +599,12 @@ use_back_button(
     background: var(--md-surface-container) !important;
 }
 
+/* A fixed height, so a search that leaves few results doesn't sink the sheet
+   and its search box under the keyboard */
 @media (max-width: 599.98px) {
     .device-panel {
         width: 100%;
-        height: auto;
+        height: 92vh;
         max-height: 92vh !important;
         margin: 0;
         border-radius: 28px 28px 0 0 !important;
