@@ -2,7 +2,7 @@
 
 namespace App\Console\Commands;
 
-use App\Models\{Board, User};
+use App\Models\Board;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
 use Illuminate\Console\Command;
@@ -76,9 +76,6 @@ class MqttListen extends Command
 				$device->save_states($states[$device->internal_id]);
 			}
 		}
-
-		//* save_states() writes with one query, which fires no model events
-		User::forget_cached_devices($board->user_id);
 	}
 
 	/**

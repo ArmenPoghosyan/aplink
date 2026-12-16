@@ -115,15 +115,15 @@ class User extends Authenticatable implements MustVerifyEmail
 	/**
 	 * Get the devices with everything around them that rarely changes, from the cache
 	 *
-	 * Board, channel, room and abilities are cached. States change all the time,
-	 * so they are left out and loaded per request.
+	 * Board, its channel and home, room and abilities are cached. States change all
+	 * the time, so they are left out and loaded per request.
 	 *
 	 * @return Collection<int, Device>
 	 */
 	public function cached_devices(): Collection
 	{
 		return Cache::rememberForever(self::devices_cache_key($this->id), function () {
-			return $this->devices()->with('abilities', 'board.channel', 'room')->get();
+			return $this->devices()->with('abilities', 'board.channel', 'board.home', 'room')->get();
 		});
 	}
 
