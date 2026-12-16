@@ -73,6 +73,22 @@ class AutomationTest extends TestCase
             ->assertJsonCount(3, 'automations.0.blocks');
     }
 
+    public function test_an_owner_switches_an_automation_off_and_on_without_sending_its_board(): void
+    {
+        $automation = $this->flat->automations()->create(['name' => 'Warm evening', ...$this->warm_board()]);
+
+        $this->actingAs($this->ann)
+            ->patchJson(route('automations.update', $automation), ['is_enabled' => false])
+            ->assertOk()
+            ->assertJsonPath('automation.is_enabled', false)
+            ->assertJsonCount(3, 'automation.blocks');
+
+        $this->actingAs($this->ann)
+            ->patchJson(route('automations.update', $automation), ['is_enabled' => true])
+            ->assertOk()
+            ->assertJsonPath('automation.is_enabled', true);
+    }
+
     public function test_a_guest_sees_the_automations_but_cannot_change_them(): void
     {
         $bob = $this->user('bob@example.com');
@@ -129,6 +145,29 @@ class AutomationTest extends TestCase
         $this->sensor->save_states(['temperature' => 23]);
         $this->sensor->save_states(['temperature' => 26]);
         $this->assertTrue($this->lamp->fresh()->get_states()['on_off']);
+    }
+
+    public function test_the_else_output_runs_the_moment_the_condition_turns_false(): void
+    {
+        $board = $this->warm_board();
+        $board['blocks'][] = $this->block('lamp_off', 'set_state', ['device' => $this->lamp->uuid, 'state' => ['on_off' => false]]);
+        $board['wires'][] = ['id' => 'warm-else-lamp_off', 'source' => 'warm', 'sourceHandle' => 'else', 'target' => 'lamp_off', 'targetHandle' => 'in'];
+        $this->flat->automations()->create(['name' => 'Warm evening', ...$board]);
+
+        MQTT::shouldReceive('publish')->twice();
+
+        // Not known before: nothing turned false
+        $this->sensor->save_states(['temperature' => 24]);
+        $this->assertSame([], $this->lamp->fresh()->get_states()->all());
+
+        $this->sensor->save_states(['temperature' => 26]);
+        $this->assertTrue($this->lamp->fresh()->get_states()['on_off']);
+
+        $this->sensor->save_states(['temperature' => 23]);
+        $this->assertFalse($this->lamp->fresh()->get_states()['on_off']);
+
+        // Still cool
+        $this->sensor->save_states(['temperature' => 22]);
     }
 
     public function test_a_switched_off_automation_does_nothing(): void

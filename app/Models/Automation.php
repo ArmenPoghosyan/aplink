@@ -10,13 +10,14 @@ use Illuminate\Support\Facades\Cache;
 
 /**
  * Blocks on a board, wired together. A Device block gives each state of a device, a
- * Condition block compares the state wired to it with a value, and the moment that turns
- * true, the Set State blocks wired to the condition set their device's states.
+ * Condition block compares the state wired to it with a value. The moment that turns
+ * true, the Set State blocks wired to the condition's "then" output set their device's
+ * states; the moment it turns false, those wired to its "else" output.
  *
  * Blocks: [{id, type: "device", position: {x, y}, data: {device: <uuid>}},
  *          {id, type: "condition", position, data: {operator: ">", value: 25}},
  *          {id, type: "set_state", position, data: {device: <uuid>, state: {on: true}}}]
- * Wires: [{id, source: <block id>, sourceHandle: <state field> or "out", target: <block id>, targetHandle: "in"}]
+ * Wires: [{id, source: <block id>, sourceHandle: <state field>, "out" (then) or "else", target: <block id>, targetHandle: "in"}]
  */
 class Automation extends Model
 {
@@ -115,8 +116,9 @@ class Automation extends Model
 	/**
 	 * Run the automation for a change of the device's state
 	 *
-	 * Each condition that the change turns true has its Set State blocks set their
-	 * device's states. A board that can't be reached doesn't stop the change itself.
+	 * Each condition that the change turns true has the Set State blocks of its "then"
+	 * output set their device's states, and each one it turns false those of its "else"
+	 * output. A board that can't be reached doesn't stop the change itself.
 	 *
 	 * @param Device $device
 	 * @param Collection<string, mixed> $before the device's states before the change
@@ -156,7 +158,7 @@ class Automation extends Model
 	}
 
 	/**
-	 * Get the states the Set State blocks set, for the conditions the change turns true
+	 * Get the states the Set State blocks set, for the conditions the change turns true or false
 	 *
 	 * @param Device $device
 	 * @param Collection<string, mixed> $before
@@ -178,18 +180,24 @@ class Automation extends Model
 				&& $changed->has($field)
 				&& ($condition['type'] ?? null) === 'condition';
 
-			//* Only the moment it turns true, not while it stays true
-			if (
-				!$reads_change
-				|| self::holds($condition['data'] ?? [], $before->get($field))
-				|| !self::holds($condition['data'] ?? [], $changed->get($field))
-			) {
+			if (!$reads_change) {
 				continue;
 			}
 
+			$held	= self::holds($condition['data'] ?? [], $before->get($field));
+			$holds	= self::holds($condition['data'] ?? [], $changed->get($field));
+
+			//* Only the moment it turns true or false, not while it stays so
+			if ($held === $holds) {
+				continue;
+			}
+
+			$output = $holds ? 'out' : 'else';
+
 			foreach ($this->wires as $next) {
-				$set_state	= ($next['source'] ?? null) === $condition['id'] ? $blocks->get($next['target'] ?? null) : null;
-				$uuid		= $set_state['data']['device'] ?? null;
+				$is_from_output	= ($next['source'] ?? null) === $condition['id'] && ($next['sourceHandle'] ?? null) === $output;
+				$set_state		= $is_from_output ? $blocks->get($next['target'] ?? null) : null;
+				$uuid			= $set_state['data']['device'] ?? null;
 
 				if (($set_state['type'] ?? null) === 'set_state' && $uuid && !empty($set_state['data']['state'])) {
 					$states[$uuid] = [...$states[$uuid] ?? [], ...$set_state['data']['state']];

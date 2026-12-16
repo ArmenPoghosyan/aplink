@@ -1,8 +1,9 @@
 <script setup>
 // A condition on an automation's board: the device state wired into it is
 // compared with a value. The moment that turns true, the Set State blocks
-// wired out of it run. Numbers compare with =, ≠, >, <, ≥ and ≤; on or off,
-// choices and colours with = and ≠.
+// wired out of its Then output run; the moment it turns false, those of its
+// Else output. Numbers compare with =, ≠, >, <, ≥ and ≤; on or off, choices
+// and colours with = and ≠.
 import { computed, inject, watch } from 'vue';
 import { Handle, Position, useNodeConnections, useVueFlow } from '@vue-flow/core';
 import { useStore } from 'vuex';
@@ -71,7 +72,6 @@ watch(field, (now) => {
 <template>
     <BlockCard :id="id" title="Condition" :subtitle="ability ? `${device.name} · ${ability.control.label}` : 'Wire a state in'" icon="sym_r_rule" tone="violet" :selected="selected">
         <Handle id="in" type="target" :position="Position.Left" />
-        <Handle id="out" type="source" :position="Position.Right" />
 
         <div class="condition">
             <div v-if="ability" class="condition__now">
@@ -104,6 +104,18 @@ watch(field, (now) => {
                     @update:model-value="set({ value: $event })"
                 />
             </template>
+        </div>
+
+        <!-- "out" is Then's id since before Else -->
+        <div class="condition-output">
+            <span class="condition-output__when">turns true</span>
+            <span class="condition-output__name">Then</span>
+            <Handle id="out" type="source" :position="Position.Right" />
+        </div>
+        <div class="condition-output">
+            <span class="condition-output__when">turns false</span>
+            <span class="condition-output__name">Else</span>
+            <Handle id="else" type="source" :position="Position.Right" />
         </div>
     </BlockCard>
 </template>
@@ -165,5 +177,26 @@ watch(field, (now) => {
 .condition__operator--selected:hover:not(:disabled) {
     background: var(--tone-solid);
     color: var(--tone-on-solid);
+}
+
+/* Then and Else, each an output on the right edge */
+.condition-output {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    min-height: 36px;
+    padding: 0 20px 0 16px;
+    font-size: 14px;
+}
+
+.condition-output__when {
+    font-size: 12px;
+    color: var(--md-on-surface-variant);
+}
+
+.condition-output__name {
+    font-weight: 500;
 }
 </style>

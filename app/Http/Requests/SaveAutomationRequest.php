@@ -35,8 +35,13 @@ class SaveAutomationRequest extends FormRequest
 	public function rules(): array
 	{
 		$devices	= $this->home()->devices()->with('abilities')->get()->keyBy('uuid');
-		$blocks		= $this->input('blocks', $this->automation()?->blocks ?? []);
-		$block_ids	= is_array($blocks) ? collect($blocks)->pluck('id')->filter(fn($id) => is_string($id))->all() : [];
+		$blocks		= $this->input('blocks');
+
+		//* Wires sent without blocks go between the blocks the board has
+		$block_ids	= collect(is_array($blocks) ? $blocks : $this->automation()?->blocks ?? [])
+			->pluck('id')
+			->filter(fn($id) => is_string($id))
+			->all();
 
 		return [
 			'name'					=> [$this->automation() ? 'sometimes' : 'required', 'string', 'max:255'],
@@ -114,7 +119,7 @@ class SaveAutomationRequest extends FormRequest
 	}
 
 	/**
-	 * Get the rules of the states each Set State block sets: only its device's, with their values
+	 * Get the rules of the states each Set State block sent sets: only its device's, with their values
 	 *
 	 * @param mixed $blocks
 	 * @param Collection<string, Device> $devices the home's, keyed by uuid
