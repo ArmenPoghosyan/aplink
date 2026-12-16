@@ -9,6 +9,8 @@ defineProps({
     authToken: String,
     state: String,
     csrfToken: String,
+    // Where the access goes once authorized, e.g. claude.ai
+    redirect_host: String,
 });
 </script>
 
@@ -36,6 +38,10 @@ defineProps({
                     <q-item-section>{{ scope.description }}</q-item-section>
                 </q-item>
             </q-list>
+        </div>
+
+        <div v-if="redirect_host" class="text-body2 text-muted q-mt-md">
+            Once you authorize it, you go back to <strong>{{ redirect_host }}</strong>. Only continue if you trust it.
         </div>
 
         <!--

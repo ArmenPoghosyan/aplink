@@ -27,6 +27,11 @@ class AppServiceProvider extends ServiceProvider
     {
         Vite::prefetch(concurrency: 3);
 
+        // The access an assistant like Claude asks for through the MCP server (routes/ai.php)
+        Passport::tokensCan([
+            'mcp:use' => 'See and control the devices in your homes',
+        ]);
+
         Passport::authorizationView(
             fn (array $parameters) => Inertia::render('Auth/Authorize', [
                 'client' => $parameters['client'],
@@ -35,6 +40,11 @@ class AppServiceProvider extends ServiceProvider
                 'authToken' => $parameters['authToken'],
                 'state' => $parameters['request']->query('state', ''),
                 'csrfToken' => csrf_token(),
+                // Any app may register itself for MCP, so the user sees where the access goes
+                'redirect_host' => parse_url(
+                    $parameters['request']->query('redirect_uri') ?? $parameters['client']->redirect_uris[0] ?? '',
+                    PHP_URL_HOST,
+                ),
             ])
         );
     }
