@@ -120,8 +120,11 @@ return [
         '.well-known*',
     ],
 
+    // Never-ending commands: Telescope saves what it records when a command ends, so
+    // it would hold their entries in memory for good and never save them
     'ignore_commands' => [
-        //
+        'mqtt:listen',
+        'reverb:start',
     ],
 
     /*

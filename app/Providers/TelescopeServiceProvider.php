@@ -4,7 +4,6 @@ namespace App\Providers;
 
 use App\Models\User;
 use Illuminate\Support\Facades\Gate;
-use Laravel\Telescope\IncomingEntry;
 use Laravel\Telescope\Telescope;
 use Laravel\Telescope\TelescopeApplicationServiceProvider;
 
@@ -19,13 +18,8 @@ class TelescopeServiceProvider extends TelescopeApplicationServiceProvider
 
 		$this->hideSensitiveRequestDetails();
 
-		Telescope::filter(function (IncomingEntry $entry) {
-			return $entry->isReportableException() ||
-				$entry->isFailedRequest() ||
-				$entry->isFailedJob() ||
-				$entry->isScheduledTask() ||
-				$entry->hasMonitoredTag();
-		});
+		//* Everything is recorded, in production too. To record less, turn a watcher
+		//* off in .env, e.g. TELESCOPE_MODEL_WATCHER=false
 	}
 
 	/**

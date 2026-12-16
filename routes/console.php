@@ -16,3 +16,6 @@ Schedule::call(function () {
 		->get()
 		->each(fn(Board $board) => $board->set_online(false));
 })->name('boards:inactive')->everyMinute();
+
+//* Telescope records everything, so only the last two days are kept
+Schedule::command('telescope:prune --hours=48')->daily();
