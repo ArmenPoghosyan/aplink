@@ -113,6 +113,21 @@ export function light_color(device, abilities) {
     return is_near_white ? null : int_to_hex(value);
 }
 
+// The effect a light is running, e.g. { value: 21, label: 'Rainbow' }. null
+// while it shows its colour as it is: its mode's plain setting.
+export function running_effect(device, abilities) {
+    const effect = device_controls(device, abilities).find((ability) => ability.control.plain !== undefined);
+    const value = effect ? device.state[effect.field] : undefined;
+
+    if (value === undefined || value === null || Number(value) === effect.control.plain) {
+        return null;
+    }
+
+    const option = effect.options?.find((option) => option.value === Number(value));
+
+    return option ?? { value: Number(value), label: effect.control.label };
+}
+
 // A device's colour family: the one picked for it, or its type's
 export const tone_of = (device, device_type) => device.tone ?? device_type?.tone ?? 'cyan';
 

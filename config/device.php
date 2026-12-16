@@ -1,6 +1,7 @@
 <?php
 
 use App\Helpers\Consts;
+use App\Helpers\Modes;
 
 return [
 	//* The web interface's colour families (resources/css/app.scss), soft pastels to show a device in
@@ -151,6 +152,8 @@ return [
 				'type'	=> 'mode',
 				'label'	=> 'Effect',
 				'icon'	=> 'sym_r_auto_awesome',
+				//* The setting that shows the light's colour as it is: any other runs an effect
+				'plain'	=> Modes::LIGHT_EFFECT_SOLID,
 			],
 
 			'providers'	=> [
