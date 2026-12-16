@@ -19,7 +19,7 @@ const $q = useQuasar();
 const store = useStore();
 
 const abilities = computed(() => store.state.catalog.abilities);
-const home = computed(() => store.getters['homes/find'](props.board.home_id));
+const home = computed(() => store.getters['homes/find'](props.board.home_uuid));
 const devices = computed(() => store.getters['devices/on_board'](props.board.uuid));
 
 // Closed until opened, so the boards are easy to scan
@@ -58,7 +58,7 @@ const commands_note = computed(() => {
 
 const type_of = (device) => store.getters['catalog/type_of'](device);
 
-const room_name = (device) => store.getters['homes/find_room'](device.room_id)?.name ?? 'No room';
+const room_name = (device) => store.getters['homes/find_room'](device.room_uuid)?.name ?? 'No room';
 
 const device_state = (device) => status_text(device, abilities.value) || type_of(device).name;
 

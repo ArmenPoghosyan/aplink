@@ -25,12 +25,12 @@ class InitController extends Controller
 		$home_ids	= $homes->modelKeys();
 
 		return success([
-			'user'				=> $user->only('id', 'name', 'email'),
+			'user'				=> $user->only('uuid', 'name', 'email'),
 			//* The home the user looked at last
-			'current_home_id'	=> $user->current_home($request->session()->get('home_id'))?->id,
+			'current_home_uuid'	=> $user->current_home($request->session()->get('home_id'))?->uuid,
 			'homes'				=> HomeResource::collection($homes)->resolve($request),
 			'rooms'				=> RoomResource::collection(
-				Room::whereIn('home_id', $home_ids)->orderBy('name')->get()
+				Room::whereIn('home_id', $home_ids)->with('home')->orderBy('name')->get()
 			)->resolve($request),
 			//* The devices of the user's homes and of the user's own boards, which may
 			//* be in no home yet. In the order they were dragged into, then the new ones by name.
@@ -38,17 +38,40 @@ class InitController extends Controller
 				Device::whereHas('board', fn($query) => $query->where(
 					fn($query) => $query->whereIn('home_id', $home_ids)->orWhere('user_id', $user->id)
 				))
-					->with('abilities', 'states', 'board.channel')
+					->with('abilities', 'states', 'room', 'board.home', 'board.channel')
 					->orderByRaw('devices.position IS NULL, devices.position, devices.name')
 					->get()
 			)->resolve($request),
 			'boards'			=> BoardResource::collection(
-				$user->boards()->with('channel')->orderBy('name')->get()
+				$user->boards()->with('home', 'channel')->orderBy('name')->get()
 			)->resolve($request),
 			'device_types'		=> DeviceCatalog::types(),
 			'abilities'			=> DeviceCatalog::abilities(),
 			//* The colour families a device can be shown in
 			'tones'				=> config('device.tones'),
+			'broadcasting'		=> $this->broadcasting(),
 		]);
+	}
+
+	/**
+	 * Get where the pages connect to hear about changes: Reverb, as the server's .env
+	 * sets it, as the built pages can't know it
+	 *
+	 * @return array<string, mixed>|null null while nothing is broadcast
+	 */
+	private function broadcasting(): ?array
+	{
+		if (config('broadcasting.default') !== 'reverb') {
+			return null;
+		}
+
+		$reverb = config('broadcasting.connections.reverb');
+
+		return [
+			'key'		=> $reverb['key'],
+			'host'		=> $reverb['options']['host'],
+			'port'		=> (int) $reverb['options']['port'],
+			'scheme'	=> $reverb['options']['scheme'],
+		];
 	}
 }

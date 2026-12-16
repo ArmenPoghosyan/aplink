@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Events\DataChanged;
 use App\Models\{Board, BoardChannel, Device, User};
 use Illuminate\Http\{JsonResponse, Request};
 use Illuminate\Support\{Arr, Str};
@@ -91,6 +92,9 @@ class DeviceAPIController extends Controller
 					]
 				);
 
+				//* Its board names the channel of the state broadcasts
+				$device->setRelation('board', $board);
+
 				// * Sync the abilities, and the settings of its modes: both follow the firmware
 				$device->abilities()->sync($device_details['abilities']);
 				$device->update(['modes' => $device_details['modes'] ?? null]);
@@ -110,6 +114,9 @@ class DeviceAPIController extends Controller
 
 			//* Ability syncs fire no model events, and the cache may have been rebuilt mid-sync
 			User::forget_cached_devices($board->user_id);
+
+			//* The open pages take in new devices, abilities and modes
+			broadcast(new DataChanged($board->broadcast_channel()));
 
 			return success([
 				'state'		=> $current_state,

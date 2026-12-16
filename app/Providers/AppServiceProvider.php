@@ -2,7 +2,9 @@
 
 namespace App\Providers;
 
-use Illuminate\Support\Facades\Vite;
+use App\Models\User;
+use Illuminate\Auth\Notifications\VerifyEmail;
+use Illuminate\Support\Facades\{URL, Vite};
 use Illuminate\Support\ServiceProvider;
 use Inertia\Inertia;
 use Laravel\Passport\Passport;
@@ -27,6 +29,13 @@ class AppServiceProvider extends ServiceProvider
     {
         Vite::prefetch(concurrency: 3);
 
+        // The link names the user by uuid, as every other request does
+        VerifyEmail::createUrlUsing(fn (User $user) => URL::temporarySignedRoute(
+            'verification.verify',
+            now()->addMinutes(config('auth.verification.expire', 60)),
+            ['uuid' => $user->uuid, 'hash' => sha1($user->getEmailForVerification())],
+        ));
+
         // The access an assistant like Claude asks for through the MCP server (routes/ai.php)
         Passport::tokensCan([
             'mcp:use' => 'See and control the devices in your homes',
@@ -35,7 +44,7 @@ class AppServiceProvider extends ServiceProvider
         Passport::authorizationView(
             fn (array $parameters) => Inertia::render('Auth/Authorize', [
                 'client' => $parameters['client'],
-                'user' => $parameters['user'],
+                'user' => $parameters['user']->only('uuid', 'name', 'email'),
                 'scopes' => $parameters['scopes'],
                 'authToken' => $parameters['authToken'],
                 'state' => $parameters['request']->query('state', ''),

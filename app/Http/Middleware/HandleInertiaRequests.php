@@ -32,7 +32,8 @@ class HandleInertiaRequests extends Middleware
         return [
             ...parent::share($request),
             'auth' => [
-                'user' => $request->user(),
+                // Named by uuid, as everything the pages see
+                'user' => $request->user()?->only('uuid', 'name', 'email', 'email_verified_at'),
             ],
         ];
     }

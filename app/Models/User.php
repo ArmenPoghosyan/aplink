@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Relations\{BelongsToMany, HasMany, HasManyThrough};
 use Illuminate\Foundation\Auth\User as Authenticatable;
@@ -14,11 +16,21 @@ use Laravel\Passport\HasApiTokens;
 // #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable implements MustVerifyEmail
 {
-	use HasApiTokens, Notifiable;
+	use HasApiTokens, HasUuids, Notifiable;
 
 	protected $fillable	= ['name', 'email', 'password'];
 	protected $hidden	= ['password', 'remember_token'];
 	protected $casts	= ['email_verified_at' => 'datetime', 'password' => 'hashed',];
+
+	/**
+	 * The uuid names the user outside; the id stays the key
+	 *
+	 * @return array<int, string>
+	 */
+	public function uniqueIds(): array
+	{
+		return ['uuid'];
+	}
 
 	/** @return BelongsToMany */
 	public function homes()
@@ -39,6 +51,17 @@ class User extends Authenticatable implements MustVerifyEmail
 	public function guest_homes()
 	{
 		return $this->homes()->withPivotValue('is_owner', false);
+	}
+
+	/**
+	 * Get the channel that tells the user's web pages about the user's homes, and about
+	 * the user's boards that are in no home
+	 *
+	 * @return PrivateChannel
+	 */
+	public function broadcast_channel(): PrivateChannel
+	{
+		return new PrivateChannel("users.{$this->uuid}");
 	}
 
 	/**

@@ -2,7 +2,7 @@
 
 namespace App\Http\Requests;
 
-use App\Models\Device;
+use App\Models\{Device, Room};
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -30,15 +30,32 @@ class UpdateDeviceRequest extends FormRequest
 			'name'		=> 'sometimes|required|string|max:255',
 
 			//* Only a room of the device's own home
-			'room_id'	=> [
+			'room_uuid'	=> [
 				'sometimes',
 				'nullable',
-				'integer',
-				Rule::exists('rooms', 'id')->where('home_id', $device->board->home_id),
+				'uuid',
+				Rule::exists('rooms', 'uuid')->where('home_id', $device->board->home_id),
 			],
 
 			//* None: the colour of its type
 			'tone'		=> ['sometimes', 'nullable', Rule::in(config('device.tones'))],
 		];
+	}
+
+	/**
+	 * Get the device's new values, with the room by its id
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function changes(): array
+	{
+		$changes = $this->safe()->except('room_uuid');
+
+		if ($this->safe()->has('room_uuid')) {
+			$room_uuid			= $this->validated('room_uuid');
+			$changes['room_id']	= $room_uuid ? Room::where('uuid', $room_uuid)->value('id') : null;
+		}
+
+		return $changes;
 	}
 }

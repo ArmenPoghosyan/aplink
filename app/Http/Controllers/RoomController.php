@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Events\DataChanged;
 use App\Http\Requests\SaveRoomRequest;
 use App\Http\Resources\RoomResource;
 use App\Models\{Device, Home, Room};
@@ -27,8 +28,10 @@ class RoomController extends Controller
 			return $room;
 		});
 
+		broadcast(new DataChanged($home->broadcast_channel()))->toOthers();
+
 		return success([
-			'room'	=> RoomResource::make($room)->resolve($request),
+			'room'	=> RoomResource::make($room->setRelation('home', $home))->resolve($request),
 		]);
 	}
 
@@ -50,8 +53,10 @@ class RoomController extends Controller
 			}
 		});
 
+		broadcast(new DataChanged($home->broadcast_channel()))->toOthers();
+
 		return success([
-			'room'	=> RoomResource::make($room)->resolve($request),
+			'room'	=> RoomResource::make($room->setRelation('home', $home))->resolve($request),
 		]);
 	}
 
@@ -67,6 +72,8 @@ class RoomController extends Controller
 		Gate::authorize('update', $home);
 
 		$room->delete();
+
+		broadcast(new DataChanged($home->broadcast_channel()))->toOthers();
 
 		return success();
 	}

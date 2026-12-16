@@ -12,8 +12,8 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
-    home_id: {
-        type: Number,
+    home_uuid: {
+        type: String,
         required: true,
     },
     // null when creating a room
@@ -28,8 +28,8 @@ const emit = defineEmits(['update:modelValue']);
 const $q = useQuasar();
 const store = useStore();
 
-const rooms = computed(() => store.getters['homes/rooms_of'](props.home_id));
-const devices = computed(() => store.getters['devices/in_home'](props.home_id));
+const rooms = computed(() => store.getters['homes/rooms_of'](props.home_uuid));
+const devices = computed(() => store.getters['devices/in_home'](props.home_uuid));
 const type_of = (device) => store.getters['catalog/type_of'](device);
 
 const room_suggestions = ['Living Room', 'Bedroom', 'Kitchen', 'Bathroom', 'Office', 'Hallway', 'Kids Room', 'Garage'];
@@ -59,7 +59,7 @@ watch(
         form.value = {
             name: props.room?.name ?? '',
             devices: props.room
-                ? devices.value.filter((device) => device.room_id === props.room.id).map((device) => device.uuid)
+                ? devices.value.filter((device) => device.room_uuid === props.room.uuid).map((device) => device.uuid)
                 : [],
         };
         errors.value = {};
@@ -67,15 +67,15 @@ watch(
 );
 
 const device_caption = (device) => {
-    if (device.room_id === null) {
+    if (device.room_uuid === null) {
         return 'Not in a room';
     }
 
-    if (device.room_id === props.room?.id) {
+    if (device.room_uuid === props.room?.uuid) {
         return '';
     }
 
-    const room_name = rooms.value.find((room) => room.id === device.room_id)?.name;
+    const room_name = rooms.value.find((room) => room.uuid === device.room_uuid)?.name;
 
     return form.value.devices.includes(device.uuid) ? `Moves here from ${room_name}` : `In ${room_name}`;
 };
@@ -87,8 +87,8 @@ const save = async () => {
 
     try {
         const room = await store.dispatch('homes/save_room', {
-            home_id: props.home_id,
-            room_id: props.room?.id,
+            home_uuid: props.home_uuid,
+            room_uuid: props.room?.uuid,
             ...form.value,
         });
 

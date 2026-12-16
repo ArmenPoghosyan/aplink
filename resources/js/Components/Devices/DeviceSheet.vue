@@ -47,10 +47,10 @@ const store = useStore();
 
 const abilities = computed(() => store.state.catalog.abilities);
 const type_of = (device) => store.getters['catalog/type_of'](device);
-const rooms = computed(() => store.getters['homes/rooms_of'](props.device?.home_id));
+const rooms = computed(() => store.getters['homes/rooms_of'](props.device?.home_uuid));
 
 // The people who own the home rename the device and move it between rooms
-const can_manage = computed(() => store.getters['homes/find'](props.device?.home_id)?.can_manage ?? false);
+const can_manage = computed(() => store.getters['homes/find'](props.device?.home_uuid)?.can_manage ?? false);
 
 // The other devices driven by the same board
 const board_devices = computed(() =>
@@ -87,7 +87,7 @@ const readings = computed(() =>
 const on = computed(() => is_on(props.device, abilities.value));
 const active = computed(() => props.device.is_online && is_active(props.device, abilities.value));
 const controllable = computed(() => can_control(props.device));
-const room_name = computed(() => rooms.value.find((room) => room.id === props.device.room_id)?.name);
+const room_name = computed(() => rooms.value.find((room) => room.uuid === props.device.room_uuid)?.name);
 
 const title = computed(() => {
     if (view.value === 'color') {
@@ -172,14 +172,14 @@ const format_reading = (ability) => {
 // once it's typed.
 const room_options = computed(() => [
     { label: 'Not in a room', value: null },
-    ...rooms.value.map((room) => ({ label: room.name, value: room.id })),
+    ...rooms.value.map((room) => ({ label: room.name, value: room.uuid })),
 ]);
 
 const tones = computed(() => store.state.catalog.tones);
 
 const form = reactive({
     name: '',
-    room_id: null,
+    room_uuid: null,
     tone: null,
 });
 
@@ -197,7 +197,7 @@ watch([() => props.modelValue, () => props.device?.uuid], ([open], [was_open]) =
     }
 
     form.name = props.device.name;
-    form.room_id = props.device.room_id;
+    form.room_uuid = props.device.room_uuid;
     form.tone = props.device.tone;
     errors.value = {};
 });
@@ -238,9 +238,9 @@ const save_name = async () => {
     }
 };
 
-const pick_room = (room_id) => {
-    form.room_id = room_id;
-    save(['room_id']);
+const pick_room = (room_uuid) => {
+    form.room_uuid = room_uuid;
+    save(['room_uuid']);
 };
 
 const pick_tone = (picked) => {
@@ -508,16 +508,16 @@ use_back_button(
                             type="button"
                             role="radio"
                             class="settings__row"
-                            :class="{ 'settings__row--picked': option.value === form.room_id }"
-                            :aria-checked="option.value === form.room_id"
+                            :class="{ 'settings__row--picked': option.value === form.room_uuid }"
+                            :aria-checked="option.value === form.room_uuid"
                             @click="pick_room(option.value)"
                         >
                             <q-icon :name="option.value === null ? 'sym_r_block' : 'sym_r_meeting_room'" size="22px" />
                             <span class="col ellipsis">{{ option.label }}</span>
-                            <q-icon v-if="option.value === form.room_id" name="sym_r_check" size="22px" class="settings__check" />
+                            <q-icon v-if="option.value === form.room_uuid" name="sym_r_check" size="22px" class="settings__check" />
                         </button>
                     </div>
-                    <div v-if="errors.room_id" class="settings__error">{{ errors.room_id }}</div>
+                    <div v-if="errors.room_uuid" class="settings__error">{{ errors.room_uuid }}</div>
                 </section>
 
                 <!-- The board that drives the device -->

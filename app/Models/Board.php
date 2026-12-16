@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Events\BoardStatusChanged;
 use App\Services\DynamicSecurity;
+use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\{BelongsTo, HasMany, HasOne};
 use Illuminate\Support\{Arr, Str};
@@ -65,6 +67,18 @@ class Board extends Model
 	public function home()
 	{
 		return $this->belongsTo(Home::class);
+	}
+
+	/**
+	 * Get the channel that tells the web pages about the board and its devices
+	 *
+	 * The home's, for everyone in it, or the owner's while the board is in no home.
+	 *
+	 * @return PrivateChannel|null none for a board no one has claimed
+	 */
+	public function broadcast_channel(): ?PrivateChannel
+	{
+		return $this->home_id ? $this->home->broadcast_channel() : $this->user?->broadcast_channel();
 	}
 
 	/**
@@ -276,6 +290,7 @@ class Board extends Model
 
 		if ($online_changed) {
 			User::forget_cached_devices($this->user_id);
+			broadcast(new BoardStatusChanged($this));
 		}
 	}
 }

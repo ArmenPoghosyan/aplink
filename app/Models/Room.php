@@ -2,15 +2,33 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\{BelongsTo, HasMany};
 
 class Room extends Model
 {
+	use HasUuids;
+
 	protected $fillable = [
 		'home_id',
 		'name',
 	];
+
+	/**
+	 * The uuid names it outside, in the routes too; the id stays the key
+	 *
+	 * @return array<int, string>
+	 */
+	public function uniqueIds(): array
+	{
+		return ['uuid'];
+	}
+
+	public function getRouteKeyName(): string
+	{
+		return 'uuid';
+	}
 
 	protected static function booted(): void
 	{

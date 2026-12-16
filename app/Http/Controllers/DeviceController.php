@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Events\DataChanged;
 use App\Http\Requests\{OrderDevicesRequest, UpdateDeviceRequest, UpdateDeviceStateRequest, UpdateDevicesStateRequest};
 use App\Http\Resources\DeviceResource;
 use App\Models\{Device, Home};
@@ -25,6 +26,8 @@ class DeviceController extends Controller
 			}
 		});
 
+		broadcast(new DataChanged($home->broadcast_channel()))->toOthers();
+
 		return success();
 	}
 
@@ -37,10 +40,13 @@ class DeviceController extends Controller
 	 */
 	public function update(UpdateDeviceRequest $request, Device $device): JsonResponse
 	{
-		$device->update($request->validated());
+		$device->update($request->changes());
+		$device->load('abilities', 'states', 'room', 'board.home', 'board.channel');
+
+		broadcast(new DataChanged($device->board->broadcast_channel()))->toOthers();
 
 		return success([
-			'device'	=> DeviceResource::make($device->load('abilities', 'states', 'board.channel'))->resolve($request),
+			'device'	=> DeviceResource::make($device)->resolve($request),
 		]);
 	}
 
@@ -53,7 +59,7 @@ class DeviceController extends Controller
 	 */
 	public function state(UpdateDeviceStateRequest $request, Device $device): JsonResponse
 	{
-		$device->load('abilities', 'states', 'board.channel');
+		$device->load('abilities', 'states', 'room', 'board.home', 'board.channel');
 
 		//* No channel until the board has announced itself with /iam
 		if (!$device->board->channel) {

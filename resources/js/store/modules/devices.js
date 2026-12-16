@@ -78,7 +78,7 @@ export default {
     getters: {
         find: (state) => (uuid) => state.devices.find((device) => device.uuid === uuid) ?? null,
 
-        in_home: (state) => (home_id) => state.devices.filter((device) => device.home_id === home_id),
+        in_home: (state) => (home_uuid) => state.devices.filter((device) => device.home_uuid === home_uuid),
 
         // A board's devices, by name
         on_board: (state) => (board_uuid) =>
@@ -108,6 +108,26 @@ export default {
             }
         },
 
+        // Pushed by the server: the fields that changed, under the changes
+        // still on their way
+        merge_state(state, { uuid, state: changes }) {
+            const device = state.devices.find((existing) => existing.uuid === uuid);
+
+            if (device) {
+                device.state = { ...device.state, ...changes, ...pending.get(uuid)?.state };
+            }
+        },
+
+        // Pushed by the server: the board came online or went offline, and so did its devices
+        set_board_status(state, { uuid, is_online, last_active }) {
+            for (const device of state.devices) {
+                if (device.board.uuid === uuid) {
+                    device.is_online = is_online;
+                    device.board.last_active = last_active;
+                }
+            }
+        },
+
         // The given devices take each other's places, in the given order
         reorder(state, uuids) {
             const by_uuid = new Map(state.devices.map((device) => [device.uuid, device]));
@@ -117,20 +137,20 @@ export default {
         },
 
         // The given devices move into the room, the home's others leave it
-        place_in_room(state, { home_id, room_id, uuids }) {
+        place_in_room(state, { home_uuid, room_uuid, uuids }) {
             for (const device of state.devices) {
                 if (uuids.includes(device.uuid)) {
-                    device.room_id = room_id;
-                } else if (device.home_id === home_id && device.room_id === room_id) {
-                    device.room_id = null;
+                    device.room_uuid = room_uuid;
+                } else if (device.home_uuid === home_uuid && device.room_uuid === room_uuid) {
+                    device.room_uuid = null;
                 }
             }
         },
 
-        leave_room(state, room_id) {
+        leave_room(state, room_uuid) {
             for (const device of state.devices) {
-                if (device.room_id === room_id) {
-                    device.room_id = null;
+                if (device.room_uuid === room_uuid) {
+                    device.room_uuid = null;
                 }
             }
         },
@@ -164,12 +184,12 @@ export default {
 
         // The devices take each other's places, and the home's order is saved
         // for everyone in it
-        async reorder({ commit, getters }, { home_id, uuids }) {
+        async reorder({ commit, getters }, { home_uuid, uuids }) {
             commit('reorder', uuids);
 
             try {
-                await axios.patch(route('homes.devices.order', home_id), {
-                    devices: getters.in_home(home_id).map((device) => device.uuid),
+                await axios.patch(route('homes.devices.order', home_uuid), {
+                    devices: getters.in_home(home_uuid).map((device) => device.uuid),
                 });
             } catch {
                 Notify.create({ type: 'negative', message: "Couldn't save the new order." });

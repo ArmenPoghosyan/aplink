@@ -14,8 +14,8 @@ import { can_control, find_control, is_on } from '@/composables/use_devices';
 import { use_reorder } from '@/composables/use_reorder';
 
 const props = defineProps({
-    home_id: {
-        type: Number,
+    home_uuid: {
+        type: String,
         required: true,
     },
 });
@@ -24,26 +24,26 @@ const store = useStore();
 
 // The header switches from the home on show
 watch(
-    () => props.home_id,
-    (id) => store.commit('homes/set_current', id),
+    () => props.home_uuid,
+    (uuid) => store.commit('homes/set_current', uuid),
     { immediate: true },
 );
 
-const home = computed(() => store.getters['homes/find'](props.home_id));
-const rooms = computed(() => store.getters['homes/rooms_of'](props.home_id));
-const devices = computed(() => store.getters['devices/in_home'](props.home_id));
+const home = computed(() => store.getters['homes/find'](props.home_uuid));
+const rooms = computed(() => store.getters['homes/rooms_of'](props.home_uuid));
+const devices = computed(() => store.getters['devices/in_home'](props.home_uuid));
 const abilities = computed(() => store.state.catalog.abilities);
 
 // Each room with its devices, then the devices without a room. With no rooms
 // at all there is one untitled section of every device.
 const sections = computed(() => {
-    const room_ids = new Set(rooms.value.map((room) => room.id));
+    const room_uuids = new Set(rooms.value.map((room) => room.uuid));
     const list = rooms.value.map((room) => ({
-        key: `room-${room.id}`,
+        key: `room-${room.uuid}`,
         name: room.name,
-        devices: devices.value.filter((device) => device.room_id === room.id),
+        devices: devices.value.filter((device) => device.room_uuid === room.uuid),
     }));
-    const without_room = devices.value.filter((device) => !room_ids.has(device.room_id));
+    const without_room = devices.value.filter((device) => !room_uuids.has(device.room_uuid));
 
     if (!list.length) {
         return [{ key: 'devices', name: '', devices: without_room }];
@@ -94,7 +94,7 @@ const open_device = (device) => {
 // once, and the order is saved for everyone in the home. Let go without
 // moving, the held device opens.
 const { dragging, start: pick_up, block_scroll } = use_reorder({
-    on_drop: (section_key, uuids) => store.dispatch('devices/reorder', { home_id: props.home_id, uuids }),
+    on_drop: (section_key, uuids) => store.dispatch('devices/reorder', { home_uuid: props.home_uuid, uuids }),
     on_hold: (section_key, uuid) => open_device(store.getters['devices/find'](uuid)),
 });
 
@@ -167,7 +167,7 @@ const held_style = computed(() => ({
                         <div class="text-weight-medium">Organize by room</div>
                         <div class="text-body2">Put your devices in rooms to find them faster.</div>
                     </div>
-                    <q-btn unelevated rounded no-caps class="btn-tonal" label="Add rooms" v-bind="link_to(route('homes.edit', home_id))" />
+                    <q-btn unelevated rounded no-caps class="btn-tonal" label="Add rooms" v-bind="link_to(route('homes.edit', home_uuid))" />
                 </div>
 
                 <section v-for="section in sections" :id="section.key" :key="section.key" class="room-section">

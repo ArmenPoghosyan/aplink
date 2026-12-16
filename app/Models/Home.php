@@ -2,14 +2,33 @@
 
 namespace App\Models;
 
+use Illuminate\Broadcasting\PrivateChannel;
+use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\{BelongsToMany, HasMany, HasManyThrough};
 
 class Home extends Model
 {
+	use HasUuids;
+
 	protected $fillable = [
 		'name',
 	];
+
+	/**
+	 * The uuid names it outside, in the routes too; the id stays the key
+	 *
+	 * @return array<int, string>
+	 */
+	public function uniqueIds(): array
+	{
+		return ['uuid'];
+	}
+
+	public function getRouteKeyName(): string
+	{
+		return 'uuid';
+	}
 
 	protected static function booted(): void
 	{
@@ -54,6 +73,16 @@ class Home extends Model
 	public function devices()
 	{
 		return $this->hasManyThrough(Device::class, Board::class);
+	}
+
+	/**
+	 * Get the channel that tells everyone in the home about its rooms, boards and devices
+	 *
+	 * @return PrivateChannel
+	 */
+	public function broadcast_channel(): PrivateChannel
+	{
+		return new PrivateChannel("homes.{$this->uuid}");
 	}
 
 	/**

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Events\DeviceStateChanged;
 use App\Helpers\{Consts, Modes};
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\{BelongsTo, BelongsToMany, HasMany};
@@ -103,7 +104,8 @@ class Device extends Model
 	 * Save state fields in a single query
 	 *
 	 * If the states are already loaded they are updated in place,
-	 * so reading them afterwards doesn't need another query.
+	 * so reading them afterwards doesn't need another query. The open
+	 * web pages, except the one that asked for it, are told.
 	 *
 	 * @param array<string, mixed> $state e.g. ['brightness' => 20]
 	 * @return \Illuminate\Support\Collection the saved state, converted to its types
@@ -132,6 +134,8 @@ class Device extends Model
 
 			$this->setRelation('states', $states->values());
 		}
+
+		broadcast(new DeviceStateChanged($this, $state->all()))->toOthers();
 
 		return $state;
 	}

@@ -64,10 +64,12 @@ class MqttListen extends Command
 
 		$board->set_online(true);
 
+		//* With their board set, which names the channel of the state broadcasts
 		$devices = $board->devices()
 			->whereIn('internal_id', array_keys($states))
 			->where(fn($query) => $query->where('is_passive', true)->orWhere('is_reportable', true))
-			->get();
+			->get()
+			->each->setRelation('board', $board);
 
 		foreach ($devices as $device) {
 			if (is_array($states[$device->internal_id])) {

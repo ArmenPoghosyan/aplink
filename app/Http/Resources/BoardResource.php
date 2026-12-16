@@ -33,7 +33,7 @@ class BoardResource extends JsonResource
 			//* As DeviceResource tells it for the board's devices
 			'is_online'		=> $this->channel !== null && $this->is_online,
 			'last_active'	=> $this->last_active?->toIso8601String(),
-			'home_id'		=> $this->home_id,
+			'home_uuid'		=> $this->home?->uuid,
 			//* Pings, asks for the status and restarts it
 			'can_manage'	=> $request->user()->can('manage', $this->resource),
 		];

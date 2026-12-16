@@ -33,7 +33,7 @@ const submit = async () => {
     try {
         const home = await store.dispatch('homes/create', form.value.name);
 
-        router.visit(route('homes.show', home.id));
+        router.visit(route('homes.show', home.uuid));
     } catch (error) {
         errors.value = form_errors(error);
         saving.value = false;

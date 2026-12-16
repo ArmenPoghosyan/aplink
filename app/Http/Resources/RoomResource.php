@@ -21,8 +21,8 @@ class RoomResource extends JsonResource
 	public function toArray(Request $request): array
 	{
 		return [
-			'id'		=> $this->id,
-			'home_id'	=> $this->home_id,
+			'uuid'		=> $this->uuid,
+			'home_uuid'	=> $this->home->uuid,
 			'name'		=> $this->name,
 		];
 	}

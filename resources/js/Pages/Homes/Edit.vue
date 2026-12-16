@@ -11,8 +11,8 @@ import { room_tone } from '@/composables/use_devices';
 import { form_errors } from '@/composables/use_errors';
 
 const props = defineProps({
-    home_id: {
-        type: Number,
+    home_uuid: {
+        type: String,
         required: true,
     },
 });
@@ -22,14 +22,14 @@ const store = useStore();
 
 // The header switches from the home on show
 watch(
-    () => props.home_id,
-    (id) => store.commit('homes/set_current', id),
+    () => props.home_uuid,
+    (uuid) => store.commit('homes/set_current', uuid),
     { immediate: true },
 );
 
-const home = computed(() => store.getters['homes/find'](props.home_id));
-const rooms = computed(() => store.getters['homes/rooms_of'](props.home_id));
-const devices = computed(() => store.getters['devices/in_home'](props.home_id));
+const home = computed(() => store.getters['homes/find'](props.home_uuid));
+const rooms = computed(() => store.getters['homes/rooms_of'](props.home_uuid));
+const devices = computed(() => store.getters['devices/in_home'](props.home_uuid));
 
 const pluralize = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
@@ -50,7 +50,7 @@ const save_name = async () => {
     saving_name.value = true;
 
     try {
-        await store.dispatch('homes/rename', { id: props.home_id, name: name.value });
+        await store.dispatch('homes/rename', { uuid: props.home_uuid, name: name.value });
         name_error.value = '';
         $q.notify({ type: 'positive', message: 'Home renamed.' });
     } catch (error) {
@@ -60,8 +60,8 @@ const save_name = async () => {
     }
 };
 
-const devices_in = (room) => devices.value.filter((device) => device.room_id === room.id);
-const devices_without_room = computed(() => devices.value.filter((device) => device.room_id === null));
+const devices_in = (room) => devices.value.filter((device) => device.room_uuid === room.uuid);
+const devices_without_room = computed(() => devices.value.filter((device) => device.room_uuid === null));
 
 // Up to three device icons previewed on each room card
 const device_icons = (room) =>
@@ -133,9 +133,9 @@ const delete_room = (room) => {
                 <div class="room-grid">
                     <div
                         v-for="room in rooms"
-                        :key="room.id"
+                        :key="room.uuid"
                         class="room-card"
-                        :class="`tone-${room_tone(room.id)}`"
+                        :class="`tone-${room_tone(room.uuid)}`"
                         :role="home?.can_manage ? 'button' : undefined"
                         :tabindex="home?.can_manage ? 0 : undefined"
                         @click="home?.can_manage && open_room(room)"
@@ -213,7 +213,7 @@ const delete_room = (room) => {
 
         <RoomDialog
             v-model="room_dialog_open"
-            :home_id="home_id"
+            :home_uuid="home_uuid"
             :room="editing_room"
         />
     </AuthenticatedLayout>

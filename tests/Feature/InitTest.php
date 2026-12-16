@@ -15,8 +15,8 @@ class InitTest extends TestCase
     {
         $ann = $this->user('ann@example.com');
         $flat = $this->home($ann, 'Flat');
-        $flat->rooms()->create(['name' => 'Kitchen']);
-        $this->device($this->board($ann, $flat), 'Ceiling light');
+        $kitchen = $flat->rooms()->create(['name' => 'Kitchen']);
+        $this->device($this->board($ann, $flat), 'Ceiling light')->update(['room_id' => $kitchen->id]);
         // Her new board, not in a home yet
         $this->device($this->board($ann, null), 'Desk lamp');
 
@@ -28,12 +28,14 @@ class InitTest extends TestCase
         $this->actingAs($ann)
             ->getJson(route('init'))
             ->assertOk()
-            ->assertJsonPath('user.email', 'ann@example.com')
-            ->assertJsonPath('current_home_id', $flat->id)
-            ->assertJsonPath('homes', [['id' => $flat->id, 'name' => 'Flat', 'can_manage' => true]])
-            ->assertJsonPath('rooms.*.name', ['Kitchen'])
+            ->assertJsonPath('user', ['uuid' => $ann->uuid, 'name' => 'ann', 'email' => 'ann@example.com'])
+            ->assertJsonPath('current_home_uuid', $flat->uuid)
+            ->assertJsonPath('homes', [['uuid' => $flat->uuid, 'name' => 'Flat', 'can_manage' => true]])
+            ->assertJsonPath('rooms', [['uuid' => $kitchen->uuid, 'home_uuid' => $flat->uuid, 'name' => 'Kitchen']])
             ->assertJsonPath('devices.*.name', ['Ceiling light', 'Desk lamp'])
-            ->assertJsonPath('devices.*.home_id', [$flat->id, null])
+            ->assertJsonPath('devices.*.home_uuid', [$flat->uuid, null])
+            ->assertJsonPath('devices.*.room_uuid', [$kitchen->uuid, null])
+            ->assertJsonPath('boards.*.home_uuid', fn(array $homes) => in_array($flat->uuid, $homes, true) && in_array(null, $homes, true))
             ->assertJsonCount(2, 'boards');
     }
 

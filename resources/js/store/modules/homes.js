@@ -3,9 +3,9 @@ import axios from 'axios';
 
 const by_name = (a, b) => a.name.localeCompare(b.name);
 
-// Puts the item in the list in place of the one with its id, or adds it
+// Puts the item in the list in place of the one with its uuid, or adds it
 const put = (list, item) => {
-    const index = list.findIndex((existing) => existing.id === item.id);
+    const index = list.findIndex((existing) => existing.uuid === item.uuid);
 
     if (index === -1) {
         list.push(item);
@@ -22,25 +22,25 @@ export default {
     state: () => ({
         homes: [],
         rooms: [],
-        current_id: null,
+        current_uuid: null,
     }),
 
     getters: {
-        find: (state) => (id) => state.homes.find((home) => home.id === id) ?? null,
+        find: (state) => (uuid) => state.homes.find((home) => home.uuid === uuid) ?? null,
 
         // The home on show, the one the header switches from
-        current: (state, getters) => getters.find(state.current_id),
+        current: (state, getters) => getters.find(state.current_uuid),
 
-        rooms_of: (state) => (home_id) => state.rooms.filter((room) => room.home_id === home_id),
+        rooms_of: (state) => (home_uuid) => state.rooms.filter((room) => room.home_uuid === home_uuid),
 
-        find_room: (state) => (id) => state.rooms.find((room) => room.id === id) ?? null,
+        find_room: (state) => (uuid) => state.rooms.find((room) => room.uuid === uuid) ?? null,
 
         // How much a home holds, e.g. for "3 rooms · 12 devices · 1 offline"
-        counts: (state, getters, root_state, root_getters) => (home_id) => {
-            const devices = root_getters['devices/in_home'](home_id);
+        counts: (state, getters, root_state, root_getters) => (home_uuid) => {
+            const devices = root_getters['devices/in_home'](home_uuid);
 
             return {
-                rooms: getters.rooms_of(home_id).length,
+                rooms: getters.rooms_of(home_uuid).length,
                 devices: devices.length,
                 offline: devices.filter((device) => !device.is_online).length,
             };
@@ -49,17 +49,17 @@ export default {
 
     mutations: {
         // From /init. The home on show stays, unless the user has left it.
-        set(state, { homes, rooms, current_home_id }) {
+        set(state, { homes, rooms, current_home_uuid }) {
             state.homes = homes;
             state.rooms = rooms;
 
-            if (!homes.some((home) => home.id === state.current_id)) {
-                state.current_id = current_home_id;
+            if (!homes.some((home) => home.uuid === state.current_uuid)) {
+                state.current_uuid = current_home_uuid;
             }
         },
 
-        set_current(state, id) {
-            state.current_id = id;
+        set_current(state, uuid) {
+            state.current_uuid = uuid;
         },
 
         put_home(state, home) {
@@ -70,8 +70,8 @@ export default {
             put(state.rooms, room);
         },
 
-        remove_room(state, id) {
-            state.rooms = state.rooms.filter((room) => room.id !== id);
+        remove_room(state, uuid) {
+            state.rooms = state.rooms.filter((room) => room.uuid !== uuid);
         },
     },
 
@@ -86,31 +86,31 @@ export default {
             return data.home;
         },
 
-        async rename({ commit }, { id, name }) {
-            const { data } = await axios.patch(route('homes.update', id), { name });
+        async rename({ commit }, { uuid, name }) {
+            const { data } = await axios.patch(route('homes.update', uuid), { name });
 
             commit('put_home', data.home);
         },
 
-        // Creates the room, or changes it when room_id is given, with exactly
+        // Creates the room, or changes it when room_uuid is given, with exactly
         // the given devices in it. Resolves to the room.
-        async save_room({ commit }, { home_id, room_id = null, name, devices }) {
-            const { data } = room_id
-                ? await axios.patch(route('homes.rooms.update', [home_id, room_id]), { name, devices })
-                : await axios.post(route('homes.rooms.store', home_id), { name, devices });
+        async save_room({ commit }, { home_uuid, room_uuid = null, name, devices }) {
+            const { data } = room_uuid
+                ? await axios.patch(route('homes.rooms.update', [home_uuid, room_uuid]), { name, devices })
+                : await axios.post(route('homes.rooms.store', home_uuid), { name, devices });
 
             commit('put_room', data.room);
-            commit('devices/place_in_room', { home_id, room_id: data.room.id, uuids: devices }, { root: true });
+            commit('devices/place_in_room', { home_uuid, room_uuid: data.room.uuid, uuids: devices }, { root: true });
 
             return data.room;
         },
 
         // Its devices stay in the home, without a room
         async delete_room({ commit }, room) {
-            await axios.delete(route('homes.rooms.destroy', [room.home_id, room.id]));
+            await axios.delete(route('homes.rooms.destroy', [room.home_uuid, room.uuid]));
 
-            commit('remove_room', room.id);
-            commit('devices/leave_room', room.id, { root: true });
+            commit('remove_room', room.uuid);
+            commit('devices/leave_room', room.uuid, { root: true });
         },
     },
 };

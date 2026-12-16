@@ -1,13 +1,15 @@
 // The signed-in user, and loading the other stores. One request (/init) fills
-// them all when the app starts, and again every few seconds so that what
-// changed elsewhere shows up: states set from Google Assistant, boards going
-// offline, a home someone shared.
+// them all when the app starts. After that the server pushes what changes
+// elsewhere (store/live.js): states set from Google Assistant, boards going
+// offline, a room someone added. Nothing is asked for while the app is idle.
 import axios from 'axios';
 import { Notify } from 'quasar';
+import { connect, follow } from '@/store/live';
 
-const REFRESH_EVERY_MS = 10000;
+const RETRY_AFTER_MS = 5000;
 
-let refresh_timer = null;
+// Only the newest refresh fills the stores, should the answers come back out of order
+let latest_refresh = 0;
 
 export default {
     namespaced: true,
@@ -30,12 +32,8 @@ export default {
     actions: {
         // Every page of the app asks for it. It loads once per user: after
         // logging in as someone else, the stores fill again.
-        async load({ state, commit, dispatch }, user_id) {
-            if (!refresh_timer) {
-                refresh_timer = setInterval(() => dispatch('refresh_in_background'), REFRESH_EVERY_MS);
-            }
-
-            if (state.loaded && state.user?.id === user_id) {
+        async load({ state, commit, dispatch }, user_uuid) {
+            if (state.loaded && state.user?.uuid === user_uuid) {
                 return;
             }
 
@@ -43,15 +41,25 @@ export default {
 
             try {
                 await dispatch('refresh');
-            } catch {
-                // The next refresh in the background tries again
+            } catch (error) {
+                if (error.response?.status === 401) {
+                    return;
+                }
+
                 Notify.create({ type: 'negative', message: "Couldn't load your homes. Trying again…" });
+                setTimeout(() => dispatch('load', user_uuid), RETRY_AFTER_MS);
             }
         },
 
-        // Fills every store with what the server has now
-        async refresh({ commit }) {
+        // Fills every store with what the server has now, and listens for what
+        // changes in it
+        async refresh({ commit, dispatch }) {
+            const refresh = ++latest_refresh;
             const { data } = await axios.get(route('init'));
+
+            if (refresh !== latest_refresh) {
+                return;
+            }
 
             commit('set_user', data.user);
             commit('catalog/set', data, { root: true });
@@ -59,22 +67,40 @@ export default {
             commit('devices/set_all', data.devices, { root: true });
             commit('boards/set_all', data.boards, { root: true });
             commit('set_loaded', true);
+
+            dispatch('listen', data);
         },
 
-        // Skipped while the tab is hidden, and stopped once the user is logged out
-        async refresh_in_background({ dispatch }) {
-            if (document.hidden) {
-                return;
-            }
-
+        // After a push about a change, or a reconnection that may have missed
+        // some. Once the user is logged out, nothing is listened to anymore.
+        async refresh_after_push({ commit, dispatch }) {
             try {
                 await dispatch('refresh');
             } catch (error) {
                 if (error.response?.status === 401) {
-                    clearInterval(refresh_timer);
-                    refresh_timer = null;
+                    follow([], {});
+                    commit('set_loaded', false);
                 }
             }
+        },
+
+        // The user's channel, and each home's
+        listen({ commit, dispatch }, { user, homes, broadcasting }) {
+            // The server broadcasts nothing
+            if (!broadcasting) {
+                return;
+            }
+
+            connect(broadcasting, () => dispatch('refresh_after_push'));
+
+            follow([`users.${user.uuid}`, ...homes.map((home) => `homes.${home.uuid}`)], {
+                'device.state': (push) => commit('devices/merge_state', push, { root: true }),
+                'board.status': (push) => {
+                    commit('devices/set_board_status', push, { root: true });
+                    commit('boards/set_status', push, { root: true });
+                },
+                'data.changed': () => dispatch('refresh_after_push'),
+            });
         },
     },
 };

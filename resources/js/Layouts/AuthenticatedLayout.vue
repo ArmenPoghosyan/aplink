@@ -27,7 +27,7 @@ defineProps({
 const $q = useQuasar();
 const store = useStore();
 
-store.dispatch('app/load', usePage().props.auth.user.id);
+store.dispatch('app/load', usePage().props.auth.user.uuid);
 
 const loaded = computed(() => store.state.app.loaded);
 const current_home = computed(() => store.getters['homes/current']);
@@ -40,7 +40,7 @@ const nav_items = computed(() =>
         {
             label: 'Devices',
             icon: 'sym_r_devices',
-            url: current_home.value ? route('homes.show', current_home.value.id) : route('dashboard'),
+            url: current_home.value ? route('homes.show', current_home.value.uuid) : route('dashboard'),
             routes: ['dashboard', 'homes.show'],
         },
         current_home.value && {
@@ -52,7 +52,7 @@ const nav_items = computed(() =>
         current_home.value && {
             label: 'Settings',
             icon: 'sym_r_tune',
-            url: route('homes.edit', current_home.value.id),
+            url: route('homes.edit', current_home.value.uuid),
             routes: ['homes.edit'],
         },
         { label: 'Profile', icon: 'sym_r_person', url: route('profile.edit'), routes: ['profile.edit'] },

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Events\DataChanged;
 use App\Http\Requests\SaveHomeRequest;
 use App\Http\Resources\HomeResource;
 use App\Models\{Home, User};
@@ -60,6 +61,9 @@ class HomeController extends Controller
 		//* The mass update fires no Board events
 		User::forget_cached_devices($user->id);
 
+		//* The user's other pages take in the home and the boards it took in
+		broadcast(new DataChanged($user->broadcast_channel()))->toOthers();
+
 		return success([
 			'home'	=> HomeResource::make($home)->resolve($request),
 		]);
@@ -81,7 +85,7 @@ class HomeController extends Controller
 		$request->session()->put('home_id', $home->id);
 
 		return Inertia::render('Homes/Show', [
-			'home_id'	=> $home->id,
+			'home_uuid'	=> $home->uuid,
 		]);
 	}
 
@@ -98,7 +102,7 @@ class HomeController extends Controller
 		Gate::authorize('view', $home);
 
 		return Inertia::render('Homes/Edit', [
-			'home_id'	=> $home->id,
+			'home_uuid'	=> $home->uuid,
 		]);
 	}
 
@@ -112,6 +116,8 @@ class HomeController extends Controller
 	public function update(SaveHomeRequest $request, Home $home): JsonResponse
 	{
 		$home->update($request->validated());
+
+		broadcast(new DataChanged($home->broadcast_channel()))->toOthers();
 
 		return success([
 			'home'	=> HomeResource::make($home)->resolve($request),

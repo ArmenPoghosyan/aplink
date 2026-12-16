@@ -51,7 +51,7 @@ class UpdateDevicesStateRequest extends FormRequest
 	public function devices(): Collection
 	{
 		return $this->changed_devices ??= Device::whereIn('uuid', array_keys((array) $this->input('devices')))
-			->with('abilities', 'states', 'board.home', 'board.channel')
+			->with('abilities', 'states', 'room', 'board.home', 'board.channel')
 			->get()
 			->keyBy('uuid');
 	}

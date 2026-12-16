@@ -4,10 +4,11 @@ import { time_ago } from '@/composables/use_time';
 // control type (toggle, slider, color, mode) in config/device.php, and the UI
 // only ever looks at those control types — never at the device type.
 
-// Rooms take turns through the colour families, keyed by id so a room keeps its colour
+// Each room gets a colour family from its uuid, so a room keeps its colour
 const room_tones = ['cyan', 'violet', 'rose', 'green', 'orange', 'blue', 'amber'];
 
-export const room_tone = (room_id) => (room_id ? room_tones[room_id % room_tones.length] : 'cyan');
+export const room_tone = (room_uuid) =>
+    room_uuid ? room_tones[parseInt(room_uuid.slice(-8), 16) % room_tones.length] : 'cyan';
 
 export const int_to_hex = (value) => `#${Number(value ?? 0).toString(16).padStart(6, '0')}`;
 export const hex_to_int = (hex) => parseInt(hex.replace('#', ''), 16);

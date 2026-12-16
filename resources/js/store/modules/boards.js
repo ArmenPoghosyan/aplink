@@ -12,6 +12,16 @@ export default {
         set_all(state, boards) {
             state.boards = boards;
         },
+
+        // Pushed by the server: the board came online or went offline
+        set_status(state, { uuid, is_online, last_active }) {
+            const board = state.boards.find((existing) => existing.uuid === uuid);
+
+            if (board) {
+                board.is_online = is_online;
+                board.last_active = last_active;
+            }
+        },
     },
 
     actions: {

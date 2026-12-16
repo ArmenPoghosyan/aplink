@@ -21,7 +21,7 @@ class HomeResource extends JsonResource
 	public function toArray(Request $request): array
 	{
 		return [
-			'id'			=> $this->id,
+			'uuid'			=> $this->uuid,
 			'name'			=> $this->name,
 			//* Renames the home and arranges its rooms and devices
 			'can_manage'	=> $request->user()->can('update', $this->resource),
