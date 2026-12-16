@@ -1,6 +1,3 @@
-import { ref, watch } from 'vue';
-import axios from 'axios';
-import { Notify } from 'quasar';
 import { time_ago } from '@/composables/use_time';
 
 // Everything a device can do comes from its abilities. Each ability names a
@@ -115,10 +112,6 @@ export function light_color(device, abilities) {
     return is_near_white ? null : int_to_hex(value);
 }
 
-// The soft colour families a device can be shown in: the tone-* classes of
-// app.scss, as listed in config('device.tones')
-export const TONES = ['amber', 'orange', 'rose', 'violet', 'blue', 'cyan', 'green', 'slate'];
-
 // A device's colour family: the one picked for it, or its type's
 export const tone_of = (device, device_type) => device.tone ?? device_type?.tone ?? 'cyan';
 
@@ -156,98 +149,4 @@ export function slider_changes(device, abilities, slider, value) {
     }
 
     return { [slider.field]: value, ...(is_on(device, abilities) ? {} : { [toggle.field]: true }) };
-}
-
-// Keeps a local copy of the devices so controls respond instantly, sends the
-// change in the background and rolls it back if the device can't be reached.
-export function use_device_control(source) {
-    const devices = ref([]);
-
-    // Changes still on their way to the board, so a refresh doesn't undo them on screen
-    const pending = new Map();
-
-    watch(
-        source,
-        (fresh) => {
-            devices.value = fresh.map((device) => ({
-                ...device,
-                state: { ...device.state, ...pending.get(device.uuid)?.state },
-            }));
-        },
-        { immediate: true },
-    );
-
-    const find = (uuid) => devices.value.find((device) => device.uuid === uuid);
-
-    // Shows { uuid: changes } at once and sends it with send(), which resolves to
-    // { uuid: state } as the server saved it
-    const apply = async (changes_by_uuid, send) => {
-        const sent = Object.entries(changes_by_uuid).flatMap(([uuid, changes]) => {
-            const device = find(uuid);
-
-            if (!device) {
-                return [];
-            }
-
-            const previous = { ...device.state };
-            const entry = pending.get(uuid) ?? { state: {}, request: 0 };
-            const request = ++entry.request;
-
-            Object.assign(entry.state, changes);
-            pending.set(uuid, entry);
-            device.state = { ...device.state, ...changes };
-
-            // Only the newest request of a device decides what ends up on screen
-            return [{ uuid, name: device.name, previous, is_latest: () => request === entry.request }];
-        });
-
-        if (!sent.length) {
-            return;
-        }
-
-        try {
-            const states = await send();
-
-            for (const { uuid, is_latest } of sent) {
-                if (is_latest() && find(uuid) && states[uuid]) {
-                    find(uuid).state = states[uuid];
-                }
-            }
-        } catch (error) {
-            for (const { uuid, previous, is_latest } of sent) {
-                if (is_latest() && find(uuid)) {
-                    find(uuid).state = previous;
-                }
-            }
-
-            Notify.create({
-                type: 'negative',
-                message: error.response?.data?.message ?? `Couldn't update ${sent.map(({ name }) => name).join(', ')}.`,
-            });
-        } finally {
-            for (const { uuid, is_latest } of sent) {
-                if (is_latest()) {
-                    pending.delete(uuid);
-                }
-            }
-        }
-    };
-
-    const set_state = (uuid, changes) =>
-        apply({ [uuid]: changes }, async () => {
-            const { data } = await axios.patch(route('devices.state', uuid), { state: changes });
-
-            return { [uuid]: data.device.state };
-        });
-
-    // Several devices in one request: each board gets one message for all of
-    // its devices, so they switch together
-    const set_states = (changes_by_uuid) =>
-        apply(changes_by_uuid, async () => {
-            const { data } = await axios.patch(route('devices.states'), { devices: changes_by_uuid });
-
-            return Object.fromEntries(data.devices.map((device) => [device.uuid, device.state]));
-        });
-
-    return { devices, set_state, set_states };
 }

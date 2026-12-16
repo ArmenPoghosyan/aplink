@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue';
-import { router, usePage } from '@inertiajs/vue3';
+import { router } from '@inertiajs/vue3';
+import { useStore } from 'vuex';
 import { link_to } from '@/composables/use_link';
 
 defineProps({
@@ -15,8 +16,8 @@ defineProps({
     },
 });
 
-const page = usePage();
-const user = computed(() => page.props.auth.user);
+const store = useStore();
+const user = computed(() => store.state.app.user);
 const user_initial = computed(() => user.value.name.charAt(0).toUpperCase());
 
 const log_out = () => router.post(route('logout'));

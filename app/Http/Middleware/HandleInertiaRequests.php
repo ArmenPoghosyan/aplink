@@ -34,20 +34,6 @@ class HandleInertiaRequests extends Middleware
             'auth' => [
                 'user' => $request->user(),
             ],
-            'current_home' => fn () => $request->user()
-                ?->current_home($request->session()->get('home_id'))
-                ?->only('id', 'name'),
-            // The header switches between them, each shown with its counts
-            'homes' => fn () => $request->user()
-                ?->homes()
-                ->select(['homes.id', 'homes.name'])
-                ->withCount([
-                    'rooms',
-                    'devices',
-                    'devices as offline_devices_count' => fn ($query) => $query->where('boards.is_online', false),
-                ])
-                ->orderBy('homes.name')
-                ->get() ?? [],
         ];
     }
 }

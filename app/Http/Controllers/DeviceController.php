@@ -5,8 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\{OrderDevicesRequest, UpdateDeviceRequest, UpdateDeviceStateRequest, UpdateDevicesStateRequest};
 use App\Http\Resources\DeviceResource;
 use App\Models\{Device, Home};
-use Illuminate\Http\{JsonResponse, RedirectResponse};
-use Illuminate\Support\Collection;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 
 class DeviceController extends Controller
@@ -16,9 +15,9 @@ class DeviceController extends Controller
 	 *
 	 * @param OrderDevicesRequest $request
 	 * @param Home $home
-	 * @return RedirectResponse
+	 * @return JsonResponse
 	 */
-	public function order(OrderDevicesRequest $request, Home $home): RedirectResponse
+	public function order(OrderDevicesRequest $request, Home $home): JsonResponse
 	{
 		DB::transaction(function () use ($request, $home) {
 			foreach ($request->validated('devices') as $position => $uuid) {
@@ -26,21 +25,23 @@ class DeviceController extends Controller
 			}
 		});
 
-		return back();
+		return success();
 	}
 
 	/**
-	 * Rename the device or move it to another room
+	 * Rename the device, move it to another room or give it another colour family
 	 *
 	 * @param UpdateDeviceRequest $request
 	 * @param Device $device
-	 * @return RedirectResponse
+	 * @return JsonResponse
 	 */
-	public function update(UpdateDeviceRequest $request, Device $device): RedirectResponse
+	public function update(UpdateDeviceRequest $request, Device $device): JsonResponse
 	{
 		$device->update($request->validated());
 
-		return back();
+		return success([
+			'device'	=> DeviceResource::make($device->load('abilities', 'states', 'board.channel'))->resolve($request),
+		]);
 	}
 
 	/**
@@ -92,11 +93,7 @@ class DeviceController extends Controller
 		}
 
 		try {
-			$devices->groupBy('board_id')->each(fn(Collection $board_devices) => $board_devices->first()->board->push_states(
-				$board_devices->mapWithKeys(fn(Device $device) => [
-					$device->internal_id => $device->save_command($request->validated("devices.{$device->uuid}"))->all(),
-				])->all()
-			));
+			Device::push_states($devices, $request->validated('devices'));
 		} catch (\Throwable $th) {
 			report($th);
 			return fail(['message' => "Couldn't reach the devices. Try again."], 503);

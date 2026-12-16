@@ -1,23 +1,15 @@
 <script setup>
 // The home on show, by name in the header. It opens the list of homes: a
 // bottom sheet on phones, a dropdown on larger screens.
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useQuasar } from 'quasar';
+import { useStore } from 'vuex';
 import HomeList from '@/Components/Homes/HomeList.vue';
 
-defineProps({
-    home: {
-        type: Object,
-        required: true,
-    },
-    // Each with its rooms_count, devices_count and offline_devices_count
-    homes: {
-        type: Array,
-        default: () => [],
-    },
-});
-
 const $q = useQuasar();
+const store = useStore();
+
+const home = computed(() => store.getters['homes/current']);
 
 const sheet_open = ref(false);
 
@@ -34,13 +26,13 @@ const open_sheet = () => {
         <q-icon name="sym_r_expand_more" size="24px" />
 
         <q-menu v-if="!$q.screen.lt.sm" anchor="bottom left" self="top left" :offset="[0, 6]" style="min-width: 300px">
-            <HomeList :home="home" :homes="homes" />
+            <HomeList />
         </q-menu>
 
         <q-dialog v-model="sheet_open" position="bottom">
             <q-card class="home-sheet">
                 <div class="home-sheet__handle" />
-                <HomeList :home="home" :homes="homes" />
+                <HomeList />
             </q-card>
         </q-dialog>
     </button>

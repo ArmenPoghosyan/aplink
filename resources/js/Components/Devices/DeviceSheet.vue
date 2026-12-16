@@ -4,8 +4,8 @@
 // a bottom sheet on phones. Its one main control — the level, or the power for
 // a device without one — is the big thing in the middle.
 import { computed, reactive, ref, watch } from 'vue';
-import { useForm } from '@inertiajs/vue3';
 import { copyToClipboard, useQuasar } from 'quasar';
+import { useStore } from 'vuex';
 import BoardCommands from '@/Components/Boards/BoardCommands.vue';
 import ColorPicker from '@/Components/Devices/ColorPicker.vue';
 import ModeList from '@/Components/Devices/ModeList.vue';
@@ -22,11 +22,11 @@ import {
     mode_options,
     slider_changes,
     status_text,
-    TONES,
     tone_of,
     tone_style,
 } from '@/composables/use_devices';
 import { use_back_button } from '@/composables/use_back_button';
+import { form_errors } from '@/composables/use_errors';
 import { time_ago } from '@/composables/use_time';
 
 const props = defineProps({
@@ -38,43 +38,35 @@ const props = defineProps({
         type: Object,
         default: null,
     },
-    abilities: {
-        type: Object,
-        required: true,
-    },
-    device_types: {
-        type: Object,
-        required: true,
-    },
-    rooms: {
-        type: Array,
-        default: () => [],
-    },
-    can_manage: {
-        type: Boolean,
-        default: false,
-    },
-    // The other devices driven by the same board
-    board_devices: {
-        type: Array,
-        default: () => [],
-    },
 });
 
-const emit = defineEmits(['update:modelValue', 'set-state', 'open-device']);
+const emit = defineEmits(['update:modelValue', 'open-device']);
 
 const $q = useQuasar();
+const store = useStore();
+
+const abilities = computed(() => store.state.catalog.abilities);
+const type_of = (device) => store.getters['catalog/type_of'](device);
+const rooms = computed(() => store.getters['homes/rooms_of'](props.device?.home_id));
+
+// The people who own the home rename the device and move it between rooms
+const can_manage = computed(() => store.getters['homes/find'](props.device?.home_id)?.can_manage ?? false);
+
+// The other devices driven by the same board
+const board_devices = computed(() =>
+    props.device
+        ? store.getters['devices/on_board'](props.device.board.uuid).filter((device) => device.uuid !== props.device.uuid)
+        : [],
+);
 
 // controls, color (the big colour picker), mode (every setting of one mode) or settings
 const view = ref('controls');
 
-const device_type = computed(
-    () => props.device_types[props.device?.type] ?? { name: 'Device', icon: 'sym_r_devices', tone: 'cyan' },
-);
-const controls = computed(() => device_controls(props.device, props.abilities));
-const toggle = computed(() => find_control(props.device, props.abilities, 'toggle'));
+const device_type = computed(() => type_of(props.device));
+const controls = computed(() => device_controls(props.device, abilities.value));
+const toggle = computed(() => find_control(props.device, abilities.value, 'toggle'));
 const sliders = computed(() => controls.value.filter((ability) => ability.control.type === 'slider'));
-const color = computed(() => find_control(props.device, props.abilities, 'color'));
+const color = computed(() => find_control(props.device, abilities.value, 'color'));
 const color_value = computed(() => (color.value ? (props.device.state[color.value.field] ?? null) : null));
 const modes = computed(() => controls.value.filter((ability) => ability.control.type === 'mode'));
 
@@ -92,10 +84,10 @@ const readings = computed(() =>
     controls.value.filter((ability) => !['toggle', 'slider', 'color', 'mode'].includes(ability.control.type)),
 );
 
-const on = computed(() => is_on(props.device, props.abilities));
-const active = computed(() => props.device.is_online && is_active(props.device, props.abilities));
+const on = computed(() => is_on(props.device, abilities.value));
+const active = computed(() => props.device.is_online && is_active(props.device, abilities.value));
 const controllable = computed(() => can_control(props.device));
-const room_name = computed(() => props.rooms.find((room) => room.id === props.device.room_id)?.name);
+const room_name = computed(() => rooms.value.find((room) => room.id === props.device.room_id)?.name);
 
 const title = computed(() => {
     if (view.value === 'color') {
@@ -122,7 +114,7 @@ const headline = computed(() => {
         return `${preview[dragged.field]}${dragged.control.unit ?? ''}`;
     }
 
-    return status_text(props.device, props.abilities);
+    return status_text(props.device, abilities.value);
 });
 
 // Names the level under the headline, e.g. "Brightness"
@@ -150,13 +142,13 @@ const notice = computed(() => {
     return null;
 });
 
-const set_state = (changes) => emit('set-state', changes);
+const set_state = (changes) => store.dispatch('devices/set_state', { uuid: props.device.uuid, changes });
 
 const toggle_power = () => set_state({ [toggle.value.field]: !on.value });
 
 const commit_slider = (slider, value) => {
     delete preview[slider.field];
-    set_state(slider_changes(props.device, props.abilities, slider, value));
+    set_state(slider_changes(props.device, abilities.value, slider, value));
 };
 
 // Picking a colour or a mode's setting switches the device on to show it
@@ -180,14 +172,19 @@ const format_reading = (ability) => {
 // once it's typed.
 const room_options = computed(() => [
     { label: 'Not in a room', value: null },
-    ...props.rooms.map((room) => ({ label: room.name, value: room.id })),
+    ...rooms.value.map((room) => ({ label: room.name, value: room.id })),
 ]);
 
-const form = useForm({
+const tones = computed(() => store.state.catalog.tones);
+
+const form = reactive({
     name: '',
     room_id: null,
     tone: null,
 });
+
+// What the server refused, by field
+const errors = ref({});
 
 // Reset on opening, and when a device of the same board is opened from here
 watch([() => props.modelValue, () => props.device?.uuid], ([open], [was_open]) => {
@@ -202,35 +199,42 @@ watch([() => props.modelValue, () => props.device?.uuid], ([open], [was_open]) =
     form.name = props.device.name;
     form.room_id = props.device.room_id;
     form.tone = props.device.tone;
-    form.clearErrors();
+    errors.value = {};
 });
 
 // The panel shows a picked colour straight away, before the server has it
 const tone = computed(() => tone_of(view.value === 'settings' ? form : props.device, device_type.value));
 
-// Each change is sent on its own, so one doesn't cancel another on its way.
-// A picked room or colour the server refuses goes back to the device's own;
-// a typed name stays to be corrected.
-const save = (fields, on_success) =>
-    form.transform((data) => Object.fromEntries(fields.map((field) => [field, data[field]]))).patch(
-        route('devices.update', props.device.uuid),
-        {
-            async: true,
-            preserveScroll: true,
-            preserveState: true,
-            only: ['devices'],
-            onSuccess: on_success,
-            onError: () => {
-                fields.filter((field) => field !== 'name').forEach((field) => (form[field] = props.device[field]));
-            },
-        },
-    );
+// Each change is sent on its own and resolves to whether it was saved. A
+// picked room or colour the server refuses goes back to the device's own; a
+// typed name stays to be corrected.
+const save = async (fields) => {
+    const changes = Object.fromEntries(fields.map((field) => [field, form[field]]));
+
+    try {
+        await store.dispatch('devices/update', { uuid: props.device.uuid, changes });
+        errors.value = {};
+
+        return true;
+    } catch (error) {
+        errors.value = form_errors(error);
+        fields.filter((field) => field !== 'name').forEach((field) => (form[field] = props.device[field]));
+
+        return false;
+    }
+};
 
 const name_changed = computed(() => form.name.trim() !== props.device.name);
 
-const save_name = () => {
-    if (name_changed.value) {
-        save(['name'], () => $q.notify({ message: 'Name saved.', icon: 'sym_r_check' }));
+const save_name = async () => {
+    // Typed back to the saved name, there is nothing wrong with it
+    if (!name_changed.value) {
+        errors.value = { ...errors.value, name: undefined };
+        return;
+    }
+
+    if (await save(['name'])) {
+        $q.notify({ message: 'Name saved.', icon: 'sym_r_check' });
     }
 };
 
@@ -455,8 +459,8 @@ use_back_button(
                         aria-label="Name"
                         hide-bottom-space
                         class="settings__name"
-                        :error="!!form.errors.name"
-                        :error-message="form.errors.name"
+                        :error="!!errors.name"
+                        :error-message="errors.name"
                         @blur="save_name"
                         @keyup.enter="save_name"
                     >
@@ -479,7 +483,7 @@ use_back_button(
                     <h3 class="settings__title">Colour</h3>
                     <div class="tone-swatches" role="radiogroup" aria-label="Colour">
                         <button
-                            v-for="name in TONES"
+                            v-for="name in tones"
                             :key="name"
                             type="button"
                             role="radio"
@@ -492,7 +496,7 @@ use_back_button(
                             <q-icon v-if="name === tone" name="sym_r_check" size="20px" />
                         </button>
                     </div>
-                    <div v-if="form.errors.tone" class="settings__error">{{ form.errors.tone }}</div>
+                    <div v-if="errors.tone" class="settings__error">{{ errors.tone }}</div>
                 </section>
 
                 <section class="settings__section">
@@ -513,7 +517,7 @@ use_back_button(
                             <q-icon v-if="option.value === form.room_id" name="sym_r_check" size="22px" class="settings__check" />
                         </button>
                     </div>
-                    <div v-if="form.errors.room_id" class="settings__error">{{ form.errors.room_id }}</div>
+                    <div v-if="errors.room_id" class="settings__error">{{ errors.room_id }}</div>
                 </section>
 
                 <!-- The board that drives the device -->
@@ -565,11 +569,8 @@ use_back_button(
                             class="settings__row"
                             @click="emit('open-device', other_device.uuid)"
                         >
-                            <span
-                                class="settings__row-icon"
-                                :class="`tone-${tone_of(other_device, device_types[other_device.type])}`"
-                            >
-                                <q-icon :name="device_types[other_device.type]?.icon ?? 'sym_r_devices'" size="20px" />
+                            <span class="settings__row-icon" :class="`tone-${tone_of(other_device, type_of(other_device))}`">
+                                <q-icon :name="type_of(other_device).icon" size="20px" />
                             </span>
                             <span class="col ellipsis">{{ other_device.name }}</span>
                             <q-icon name="sym_r_chevron_right" size="22px" class="settings__check" />

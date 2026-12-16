@@ -2,11 +2,10 @@
 
 namespace App\Http\Controllers;
 
-use App\Helpers\DeviceCatalog;
 use App\Http\Requests\SaveHomeRequest;
-use App\Http\Resources\DeviceResource;
-use App\Models\{Device, Home, User};
-use Illuminate\Http\{RedirectResponse, Request};
+use App\Http\Resources\HomeResource;
+use App\Models\{Home, User};
+use Illuminate\Http\{JsonResponse, RedirectResponse, Request};
 use Illuminate\Support\Facades\{DB, Gate};
 use Inertia\{Inertia, Response};
 
@@ -42,9 +41,9 @@ class HomeController extends Controller
 	 * Create a home owned by the user
 	 *
 	 * @param SaveHomeRequest $request
-	 * @return RedirectResponse
+	 * @return JsonResponse
 	 */
-	public function store(SaveHomeRequest $request): RedirectResponse
+	public function store(SaveHomeRequest $request): JsonResponse
 	{
 		$user = $request->user();
 
@@ -61,11 +60,15 @@ class HomeController extends Controller
 		//* The mass update fires no Board events
 		User::forget_cached_devices($user->id);
 
-		return redirect()->route('homes.show', $home);
+		return success([
+			'home'	=> HomeResource::make($home)->resolve($request),
+		]);
 	}
 
 	/**
 	 * Show the home's devices
+	 *
+	 * The page finds the home, its rooms and devices in the stores /init fills.
 	 *
 	 * @param Request $request
 	 * @param Home $home
@@ -78,42 +81,24 @@ class HomeController extends Controller
 		$request->session()->put('home_id', $home->id);
 
 		return Inertia::render('Homes/Show', [
-			'home'			=> $this->home_props($request, $home),
-			'rooms'			=> fn() => $home->rooms()->orderBy('name')->get(['id', 'name']),
-			//* In the order they were dragged into, then the new ones by name
-			'devices'		=> fn() => DeviceResource::collection(
-				$home->devices()
-					->with('abilities', 'states', 'board.channel')
-					->orderByRaw('devices.position IS NULL, devices.position, devices.name')
-					->get()
-			)->resolve($request),
-			'device_types'	=> DeviceCatalog::types(),
-			'abilities'		=> DeviceCatalog::abilities(),
+			'home_id'	=> $home->id,
 		]);
 	}
 
 	/**
 	 * Show the home's settings: its name and rooms
 	 *
-	 * @param Request $request
+	 * The page finds the home, its rooms and devices in the stores /init fills.
+	 *
 	 * @param Home $home
 	 * @return Response
 	 */
-	public function edit(Request $request, Home $home): Response
+	public function edit(Home $home): Response
 	{
 		Gate::authorize('view', $home);
 
 		return Inertia::render('Homes/Edit', [
-			'home'			=> $this->home_props($request, $home),
-			'rooms'			=> $home->rooms()->orderBy('name')->get(['id', 'name']),
-			'devices'		=> $home->devices()->orderBy('devices.name')->get()->map(fn(Device $device) => [
-				'uuid'		=> $device->uuid,
-				'name'		=> $device->name,
-				'type'		=> $device->type,
-				'tone'		=> $device->tone,
-				'room_id'	=> $device->room_id,
-			]),
-			'device_types'	=> DeviceCatalog::types(),
+			'home_id'	=> $home->id,
 		]);
 	}
 
@@ -122,28 +107,14 @@ class HomeController extends Controller
 	 *
 	 * @param SaveHomeRequest $request
 	 * @param Home $home
-	 * @return RedirectResponse
+	 * @return JsonResponse
 	 */
-	public function update(SaveHomeRequest $request, Home $home): RedirectResponse
+	public function update(SaveHomeRequest $request, Home $home): JsonResponse
 	{
 		$home->update($request->validated());
 
-		return back();
-	}
-
-	/**
-	 * Get the home as the pages see it
-	 *
-	 * @param Request $request
-	 * @param Home $home
-	 * @return array{id: int, name: string, can_manage: bool}
-	 */
-	private function home_props(Request $request, Home $home): array
-	{
-		return [
-			'id'			=> $home->id,
-			'name'			=> $home->name,
-			'can_manage'	=> $request->user()->can('update', $home),
-		];
+		return success([
+			'home'	=> HomeResource::make($home)->resolve($request),
+		]);
 	}
 }

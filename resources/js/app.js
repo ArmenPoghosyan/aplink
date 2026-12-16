@@ -11,6 +11,7 @@ import { createApp, h } from 'vue';
 import { ZiggyVue } from '../../vendor/tightenco/ziggy';
 import { listen_for_back_button } from './composables/use_back_button';
 import { init_theme } from './composables/use_theme';
+import store from './store';
 
 const app_name = import.meta.env.VITE_APP_NAME || 'Laravel';
 
@@ -27,6 +28,7 @@ createInertiaApp({
     setup({ el, App, props, plugin }) {
         const app = createApp({ render: () => h(App, props) })
             .use(plugin)
+            .use(store)
             .use(ZiggyVue)
             .use(Quasar, {
                 plugins: { Dark, Dialog, LocalStorage, Notify },

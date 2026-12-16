@@ -1,10 +1,12 @@
 <script setup>
 // The app's frame. A header with the home switcher, theme and account; the
 // main sections in a navigation rail (a bottom bar on phones); and the page
-// itself in one large rounded card beside them.
+// itself in one large rounded card beside them. Until the stores are loaded,
+// only the logo shows.
 import { computed } from 'vue';
 import { router, usePage } from '@inertiajs/vue3';
 import { useQuasar } from 'quasar';
+import { useStore } from 'vuex';
 import AppLogo from '@/Components/AppLogo.vue';
 import HomeSwitcher from '@/Components/Homes/HomeSwitcher.vue';
 import ThemeToggle from '@/Components/ThemeToggle.vue';
@@ -22,11 +24,13 @@ defineProps({
     },
 });
 
-const page = usePage();
 const $q = useQuasar();
+const store = useStore();
 
-const current_home = computed(() => page.props.current_home);
-const homes = computed(() => page.props.homes ?? []);
+store.dispatch('app/load', usePage().props.auth.user.id);
+
+const loaded = computed(() => store.state.app.loaded);
+const current_home = computed(() => store.getters['homes/current']);
 const is_compact = computed(() => $q.screen.lt.sm);
 
 // Each item is active on any of its routes. The home's sections need a home.
@@ -67,14 +71,19 @@ const prefetch = (item) => {
 </script>
 
 <template>
-    <q-layout view="hHh LpR lFf">
+    <div v-if="!loaded" class="app-splash">
+        <AppLogo height="40px" />
+        <q-spinner size="28px" class="app-splash__spinner" />
+    </div>
+
+    <q-layout v-else view="hHh LpR lFf">
         <q-header class="app-header">
             <q-toolbar class="app-header__bar">
                 <a v-bind="link_to(route('dashboard'))" class="app-header__logo" aria-label="APLink home">
                     <AppLogo mark_only height="30px" />
                 </a>
 
-                <HomeSwitcher v-if="current_home" :home="current_home" :homes="homes" />
+                <HomeSwitcher v-if="current_home" />
                 <AppLogo v-else height="26px" class="q-ml-sm" />
 
                 <q-space />
@@ -140,6 +149,20 @@ const prefetch = (item) => {
 </template>
 
 <style scoped>
+.app-splash {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 24px;
+    min-height: 100vh;
+    background: var(--app-frame);
+}
+
+.app-splash__spinner {
+    color: var(--md-primary);
+}
+
 .app-header__bar {
     min-height: 64px;
     padding: 0 12px 0 16px;

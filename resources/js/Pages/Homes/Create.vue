@@ -1,7 +1,10 @@
 <script setup>
-import { Head, router, useForm, usePage } from '@inertiajs/vue3';
+import { ref } from 'vue';
+import { Head, router, usePage } from '@inertiajs/vue3';
+import { useStore } from 'vuex';
 import GuestLayout from '@/Layouts/GuestLayout.vue';
 import { link_to } from '@/composables/use_link';
+import { form_errors } from '@/composables/use_errors';
 
 defineProps({
     is_first_home: {
@@ -10,15 +13,32 @@ defineProps({
     },
 });
 
+const store = useStore();
 const user = usePage().props.auth.user;
 
 const name_suggestions = ['My Home', 'Apartment', 'Country House', 'Office'];
 
-const form = useForm({
+const form = ref({
     name: '',
 });
 
-const submit = () => form.post(route('homes.store'));
+// What the server refused, by field
+const errors = ref({});
+const saving = ref(false);
+
+// The stores load the new home, then it opens
+const submit = async () => {
+    saving.value = true;
+
+    try {
+        const home = await store.dispatch('homes/create', form.value.name);
+
+        router.visit(route('homes.show', home.id));
+    } catch (error) {
+        errors.value = form_errors(error);
+        saving.value = false;
+    }
+};
 
 const log_out = () => router.post(route('logout'));
 </script>
@@ -36,8 +56,8 @@ const log_out = () => router.post(route('logout'));
                 outlined
                 autofocus
                 label="Home name"
-                :error="!!form.errors.name"
-                :error-message="form.errors.name"
+                :error="!!errors.name"
+                :error-message="errors.name"
             >
                 <template #prepend><q-icon name="sym_r_home" /></template>
             </q-input>
@@ -63,7 +83,7 @@ const log_out = () => router.post(route('logout'));
                 no-caps
                 unelevated
                 class="full-width"
-                :loading="form.processing"
+                :loading="saving"
             />
         </q-form>
 

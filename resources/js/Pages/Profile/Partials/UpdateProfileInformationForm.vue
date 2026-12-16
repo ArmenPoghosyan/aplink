@@ -1,6 +1,7 @@
 <script setup>
 import { router, useForm, usePage } from '@inertiajs/vue3';
 import { useQuasar } from 'quasar';
+import { useStore } from 'vuex';
 import SectionCard from '@/Components/SectionCard.vue';
 
 defineProps({
@@ -13,6 +14,7 @@ defineProps({
 });
 
 const $q = useQuasar();
+const store = useStore();
 const user = usePage().props.auth.user;
 
 const form = useForm({
@@ -23,7 +25,11 @@ const form = useForm({
 const save_profile = () => {
     form.patch(route('profile.update'), {
         preserveScroll: true,
-        onSuccess: () => $q.notify({ type: 'positive', message: 'Profile saved.' }),
+        onSuccess: () => {
+            // The header shows the new name
+            store.dispatch('app/refresh');
+            $q.notify({ type: 'positive', message: 'Profile saved.' });
+        },
     });
 };
 

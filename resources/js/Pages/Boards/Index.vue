@@ -2,34 +2,21 @@
 // The user's boards: which are online, their details and commands, and the
 // devices each one drives
 import { computed, ref } from 'vue';
-import { Head, usePoll } from '@inertiajs/vue3';
+import { Head } from '@inertiajs/vue3';
+import { useStore } from 'vuex';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import BoardCard from '@/Components/Boards/BoardCard.vue';
 
-const props = defineProps({
-    boards: {
-        type: Array,
-        default: () => [],
-    },
-    device_types: {
-        type: Object,
-        default: () => ({}),
-    },
-    abilities: {
-        type: Object,
-        default: () => ({}),
-    },
-});
+const store = useStore();
 
-// Boards come online and go offline
-usePoll(15000, { only: ['boards'] });
+const boards = computed(() => store.state.boards.boards);
 
 const pluralize = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
-const offline_count = computed(() => props.boards.filter((board) => !board.is_online).length);
+const offline_count = computed(() => boards.value.filter((board) => !board.is_online).length);
 
 const summary = computed(() =>
-    [pluralize(props.boards.length, 'board'), offline_count.value ? `${offline_count.value} offline` : null]
+    [pluralize(boards.value.length, 'board'), offline_count.value ? `${offline_count.value} offline` : null]
         .filter(Boolean)
         .join(' · '),
 );
@@ -44,10 +31,10 @@ const filter = ref('all');
 
 const shown_boards = computed(() => {
     if (filter.value === 'all') {
-        return props.boards;
+        return boards.value;
     }
 
-    return props.boards.filter((board) => board.is_online === (filter.value === 'online'));
+    return boards.value.filter((board) => board.is_online === (filter.value === 'online'));
 });
 </script>
 
@@ -78,13 +65,7 @@ const shown_boards = computed(() => {
                 </button>
             </div>
 
-            <BoardCard
-                v-for="board in shown_boards"
-                :key="board.uuid"
-                :board="board"
-                :device_types="device_types"
-                :abilities="abilities"
-            />
+            <BoardCard v-for="board in shown_boards" :key="board.uuid" :board="board" />
 
             <div v-if="!shown_boards.length" class="text-body1 text-muted q-pa-md">
                 No {{ filter }} boards right now.

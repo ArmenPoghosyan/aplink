@@ -3,6 +3,7 @@
 // its commands and every device it drives
 import { computed, ref } from 'vue';
 import { copyToClipboard, useQuasar } from 'quasar';
+import { useStore } from 'vuex';
 import BoardCommands from '@/Components/Boards/BoardCommands.vue';
 import { is_active, last_seen_text, status_text, tone_of } from '@/composables/use_devices';
 import { time_ago } from '@/composables/use_time';
@@ -12,22 +13,19 @@ const props = defineProps({
         type: Object,
         required: true,
     },
-    device_types: {
-        type: Object,
-        required: true,
-    },
-    abilities: {
-        type: Object,
-        required: true,
-    },
 });
 
 const $q = useQuasar();
+const store = useStore();
+
+const abilities = computed(() => store.state.catalog.abilities);
+const home = computed(() => store.getters['homes/find'](props.board.home_id));
+const devices = computed(() => store.getters['devices/on_board'](props.board.uuid));
 
 // Closed until opened, so the boards are easy to scan
 const open = ref(false);
 
-const subtitle = computed(() => [props.board.model, props.board.home?.name].filter(Boolean).join(' · '));
+const subtitle = computed(() => [props.board.model, home.value?.name].filter(Boolean).join(' · '));
 
 const connection = computed(() => {
     if (!props.board.is_online) {
@@ -40,27 +38,29 @@ const connection = computed(() => {
 
 const facts = computed(() => [
     { label: 'Model', value: props.board.model },
-    { label: 'Home', value: props.board.home?.name ?? 'Not in a home' },
+    { label: 'Home', value: home.value?.name ?? 'Not in a home' },
     { label: 'Hardware', value: props.board.hw_version },
     { label: 'Firmware', value: props.board.sw_version },
 ]);
 
 // Why the commands are off, if they are
 const commands_note = computed(() => {
-    if (!props.board.home) {
+    if (!home.value) {
         return 'Add this board to a home to send it commands.';
     }
 
     if (!props.board.can_manage) {
-        return `Only the owners of ${props.board.home.name} can send it commands.`;
+        return `Only the owners of ${home.value.name} can send it commands.`;
     }
 
     return props.board.is_online ? '' : 'Commands work again once the board is back online.';
 });
 
-const type_of = (device) => props.device_types[device.type] ?? { name: 'Device', icon: 'sym_r_devices', tone: 'cyan' };
+const type_of = (device) => store.getters['catalog/type_of'](device);
 
-const device_state = (device) => status_text(device, props.abilities) || type_of(device).name;
+const room_name = (device) => store.getters['homes/find_room'](device.room_id)?.name ?? 'No room';
+
+const device_state = (device) => status_text(device, abilities.value) || type_of(device).name;
 
 const copy_mac_address = () => {
     copyToClipboard(props.board.mac_address).then(() =>
@@ -112,9 +112,9 @@ const copy_mac_address = () => {
                 </section>
 
                 <section>
-                    <h3 class="board-card__heading">Devices · {{ board.devices.length }}</h3>
+                    <h3 class="board-card__heading">Devices · {{ devices.length }}</h3>
 
-                    <div v-if="board.devices.length" class="board-devices">
+                    <div v-if="devices.length" class="board-devices">
                         <div class="board-devices__labels" aria-hidden="true">
                             <span>Device</span>
                             <span>Room</span>
@@ -122,15 +122,15 @@ const copy_mac_address = () => {
                         </div>
 
                         <div role="list">
-                            <div v-for="device in board.devices" :key="device.uuid" role="listitem" class="board-device">
+                            <div v-for="device in devices" :key="device.uuid" role="listitem" class="board-device">
                                 <q-icon :name="type_of(device).icon" size="22px" class="board-device__icon" />
                                 <div class="board-device__name">
                                     <div class="ellipsis">{{ device.name }}</div>
                                     <div class="board-device__type ellipsis">
-                                        {{ type_of(device).name }}<span class="board-device__room-inline"> · {{ device.room ?? 'No room' }}</span>
+                                        {{ type_of(device).name }}<span class="board-device__room-inline"> · {{ room_name(device) }}</span>
                                     </div>
                                 </div>
-                                <div class="board-device__room ellipsis">{{ device.room ?? 'No room' }}</div>
+                                <div class="board-device__room ellipsis">{{ room_name(device) }}</div>
                                 <span
                                     class="board-device__state"
                                     :class="[

@@ -2,53 +2,43 @@
 // A home's devices, grouped by room. On desktops the rooms are also listed
 // beside the devices, to jump to one. A long press on a device opens its
 // controls, or, for those who arrange the home, picks it up to move it.
-import { computed, ref } from 'vue';
-import { Head, router, usePoll } from '@inertiajs/vue3';
+import { computed, ref, watch } from 'vue';
+import { Head } from '@inertiajs/vue3';
+import { useStore } from 'vuex';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import DeviceSheet from '@/Components/Devices/DeviceSheet.vue';
 import DeviceTile from '@/Components/Devices/DeviceTile.vue';
 import RoomNav from '@/Components/Homes/RoomNav.vue';
 import { link_to } from '@/composables/use_link';
-import { can_control, find_control, is_on, use_device_control } from '@/composables/use_devices';
+import { can_control, find_control, is_on } from '@/composables/use_devices';
 import { use_reorder } from '@/composables/use_reorder';
 
 const props = defineProps({
-    home: {
-        type: Object,
+    home_id: {
+        type: Number,
         required: true,
-    },
-    rooms: {
-        type: Array,
-        default: () => [],
-    },
-    devices: {
-        type: Array,
-        default: () => [],
-    },
-    device_types: {
-        type: Object,
-        default: () => ({}),
-    },
-    abilities: {
-        type: Object,
-        default: () => ({}),
     },
 });
 
-const { devices, set_state, set_states } = use_device_control(() => props.devices);
+const store = useStore();
 
-// States also change from Google Assistant, and boards go offline and come
-// back. The homes in the header carry offline counts too.
-usePoll(10000, { only: ['devices', 'homes'] });
+// The header switches from the home on show
+watch(
+    () => props.home_id,
+    (id) => store.commit('homes/set_current', id),
+    { immediate: true },
+);
 
-const type_of = (device) =>
-    props.device_types[device.type] ?? { name: 'Device', icon: 'sym_r_devices', tone: 'cyan' };
+const home = computed(() => store.getters['homes/find'](props.home_id));
+const rooms = computed(() => store.getters['homes/rooms_of'](props.home_id));
+const devices = computed(() => store.getters['devices/in_home'](props.home_id));
+const abilities = computed(() => store.state.catalog.abilities);
 
 // Each room with its devices, then the devices without a room. With no rooms
 // at all there is one untitled section of every device.
 const sections = computed(() => {
-    const room_ids = new Set(props.rooms.map((room) => room.id));
-    const list = props.rooms.map((room) => ({
+    const room_ids = new Set(rooms.value.map((room) => room.id));
+    const list = rooms.value.map((room) => ({
         key: `room-${room.id}`,
         name: room.name,
         devices: devices.value.filter((device) => device.room_id === room.id),
@@ -70,67 +60,46 @@ const room_nav = computed(() => sections.value.filter((section) => section.name)
 
 // A section's devices that can be switched on and off right now
 const switchable = (section) =>
-    section.devices.filter((device) => can_control(device) && find_control(device, props.abilities, 'toggle'));
+    section.devices.filter((device) => can_control(device) && find_control(device, abilities.value, 'toggle'));
 
 // Whether "Turn on all" and "Turn off all" would each change something
 const can_switch_all = (section, on) => {
     const devices = switchable(section);
 
-    return devices.length > 1 && devices.some((device) => is_on(device, props.abilities) !== on);
+    return devices.length > 1 && devices.some((device) => is_on(device, abilities.value) !== on);
 };
 
 // Each board gets one message for all of its devices, so they switch together
 const switch_all = (section, on) =>
-    set_states(
+    store.dispatch(
+        'devices/set_states',
         Object.fromEntries(
             switchable(section)
-                .filter((device) => is_on(device, props.abilities) !== on)
-                .map((device) => [device.uuid, { [find_control(device, props.abilities, 'toggle').field]: on }]),
+                .filter((device) => is_on(device, abilities.value) !== on)
+                .map((device) => [device.uuid, { [find_control(device, abilities.value, 'toggle').field]: on }]),
         ),
     );
 
 // Device controls
 const sheet_open = ref(false);
 const selected_uuid = ref(null);
-const selected_device = computed(() => devices.value.find((device) => device.uuid === selected_uuid.value) ?? null);
-
-// The other devices driven by the selected device's board
-const board_devices = computed(() =>
-    selected_device.value
-        ? devices.value.filter(
-              (device) => device.board.uuid === selected_device.value.board.uuid && device.uuid !== selected_device.value.uuid,
-          )
-        : [],
-);
+const selected_device = computed(() => store.getters['devices/find'](selected_uuid.value));
 
 const open_device = (device) => {
     selected_uuid.value = device.uuid;
     sheet_open.value = true;
 };
 
-// Moving devices around. The new order shows at once and is saved for everyone in the home.
-const save_order = (section_key, uuids) => {
-    const by_uuid = Object.fromEntries(devices.value.map((device) => [device.uuid, device]));
-    const moved = uuids.map((uuid) => by_uuid[uuid]);
-
-    // The section's devices take each other's places in the home's list
-    devices.value = devices.value.map((device) => (uuids.includes(device.uuid) ? moved.shift() : device));
-
-    router.patch(
-        route('homes.devices.order', props.home.id),
-        { devices: devices.value.map((device) => device.uuid) },
-        { preserveState: true, preserveScroll: true, only: ['devices'] },
-    );
-};
-
-// Let go without moving, the held device opens
+// Moving devices around. The section's devices take each other's places at
+// once, and the order is saved for everyone in the home. Let go without
+// moving, the held device opens.
 const { dragging, start: pick_up, block_scroll } = use_reorder({
-    on_drop: save_order,
-    on_hold: (section_key, uuid) => open_device(devices.value.find((device) => device.uuid === uuid)),
+    on_drop: (section_key, uuids) => store.dispatch('devices/reorder', { home_id: props.home_id, uuids }),
+    on_hold: (section_key, uuid) => open_device(store.getters['devices/find'](uuid)),
 });
 
 const on_long_press = (section, device, x, y) => {
-    if (!props.home.can_manage) {
+    if (!home.value?.can_manage) {
         open_device(device);
         return;
     }
@@ -159,7 +128,7 @@ const shown_devices = (section) => {
 const held_device = computed(() => {
     const uuid = dragging.value?.key;
 
-    return uuid ? devices.value.find((device) => device.uuid === uuid) : null;
+    return uuid ? store.getters['devices/find'](uuid) : null;
 });
 
 const held_style = computed(() => ({
@@ -171,7 +140,7 @@ const held_style = computed(() => ({
 
 <template>
     <AuthenticatedLayout>
-        <Head :title="home.name" />
+        <Head :title="home?.name" />
 
         <h1 class="md-headline">Devices</h1>
 
@@ -192,13 +161,13 @@ const held_style = computed(() => ({
             </aside>
 
             <div class="devices-page__sections">
-                <div v-if="!rooms.length && home.can_manage" class="rooms-hint">
+                <div v-if="!rooms.length && home?.can_manage" class="rooms-hint">
                     <q-icon name="sym_r_meeting_room" size="24px" />
                     <div class="col">
                         <div class="text-weight-medium">Organize by room</div>
                         <div class="text-body2">Put your devices in rooms to find them faster.</div>
                     </div>
-                    <q-btn unelevated rounded no-caps class="btn-tonal" label="Add rooms" v-bind="link_to(route('homes.edit', home.id))" />
+                    <q-btn unelevated rounded no-caps class="btn-tonal" label="Add rooms" v-bind="link_to(route('homes.edit', home_id))" />
                 </div>
 
                 <section v-for="section in sections" :id="section.key" :key="section.key" class="room-section">
@@ -247,10 +216,7 @@ const held_style = computed(() => ({
                         >
                             <DeviceTile
                                 :device="device"
-                                :abilities="abilities"
-                                :device_type="type_of(device)"
                                 @open="open_device(device)"
-                                @set-state="(changes) => set_state(device.uuid, changes)"
                                 @long-press="(x, y) => on_long_press(section, device, x, y)"
                             />
                         </div>
@@ -263,21 +229,11 @@ const held_style = computed(() => ({
         <!-- The device being moved, under the finger -->
         <Teleport to="body">
             <div v-if="held_device" class="held-device" :style="held_style">
-                <DeviceTile :device="held_device" :abilities="abilities" :device_type="type_of(held_device)" />
+                <DeviceTile :device="held_device" />
             </div>
         </Teleport>
 
-        <DeviceSheet
-            v-model="sheet_open"
-            :device="selected_device"
-            :abilities="abilities"
-            :device_types="device_types"
-            :rooms="rooms"
-            :can_manage="home.can_manage"
-            :board_devices="board_devices"
-            @set-state="(changes) => set_state(selected_uuid, changes)"
-            @open-device="(uuid) => (selected_uuid = uuid)"
-        />
+        <DeviceSheet v-model="sheet_open" :device="selected_device" @open-device="(uuid) => (selected_uuid = uuid)" />
     </AuthenticatedLayout>
 </template>
 

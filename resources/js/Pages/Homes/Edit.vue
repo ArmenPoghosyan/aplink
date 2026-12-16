@@ -1,58 +1,73 @@
 <script setup>
-import { computed, ref } from 'vue';
-import { Head, router, useForm } from '@inertiajs/vue3';
+import { computed, ref, watch } from 'vue';
+import { Head } from '@inertiajs/vue3';
 import { useQuasar } from 'quasar';
+import { useStore } from 'vuex';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import RoomDialog from '@/Components/Devices/RoomDialog.vue';
 import SectionCard from '@/Components/SectionCard.vue';
 import { link_to } from '@/composables/use_link';
 import { room_tone } from '@/composables/use_devices';
+import { form_errors } from '@/composables/use_errors';
 
 const props = defineProps({
-    home: {
-        type: Object,
+    home_id: {
+        type: Number,
         required: true,
-    },
-    rooms: {
-        type: Array,
-        default: () => [],
-    },
-    devices: {
-        type: Array,
-        default: () => [],
-    },
-    device_types: {
-        type: Object,
-        default: () => ({}),
     },
 });
 
 const $q = useQuasar();
+const store = useStore();
+
+// The header switches from the home on show
+watch(
+    () => props.home_id,
+    (id) => store.commit('homes/set_current', id),
+    { immediate: true },
+);
+
+const home = computed(() => store.getters['homes/find'](props.home_id));
+const rooms = computed(() => store.getters['homes/rooms_of'](props.home_id));
+const devices = computed(() => store.getters['devices/in_home'](props.home_id));
 
 const pluralize = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
-const name_form = useForm({
-    name: props.home.name,
-});
+// The home's name, as typed
+const name = ref('');
+const name_error = ref('');
+const saving_name = ref(false);
 
-const save_name = () => {
-    name_form.patch(route('homes.update', props.home.id), {
-        preserveScroll: true,
-        onSuccess: () => {
-            name_form.defaults();
-            $q.notify({ type: 'positive', message: 'Home renamed.' });
-        },
-    });
+watch(
+    () => home.value?.name,
+    (saved_name) => (name.value = saved_name ?? ''),
+    { immediate: true },
+);
+
+const name_changed = computed(() => name.value.trim() !== home.value?.name);
+
+const save_name = async () => {
+    saving_name.value = true;
+
+    try {
+        await store.dispatch('homes/rename', { id: props.home_id, name: name.value });
+        name_error.value = '';
+        $q.notify({ type: 'positive', message: 'Home renamed.' });
+    } catch (error) {
+        name_error.value = form_errors(error).name ?? '';
+    } finally {
+        saving_name.value = false;
+    }
 };
 
-const devices_in = (room) => props.devices.filter((device) => device.room_id === room.id);
-const devices_without_room = computed(() => props.devices.filter((device) => device.room_id === null));
+const devices_in = (room) => devices.value.filter((device) => device.room_id === room.id);
+const devices_without_room = computed(() => devices.value.filter((device) => device.room_id === null));
 
 // Up to three device icons previewed on each room card
 const device_icons = (room) =>
     devices_in(room)
         .slice(0, 3)
-        .map((device) => props.device_types[device.type]?.icon ?? 'sym_r_devices');
+        .map((device) => store.getters['catalog/type_of'](device).icon);
 
 const room_dialog_open = ref(false);
 const editing_room = ref(null);
@@ -68,29 +83,31 @@ const delete_room = (room) => {
         message: "Its devices stay in your home, they just won't be in a room.",
         cancel: { flat: true, noCaps: true, label: 'Cancel' },
         ok: { unelevated: true, noCaps: true, color: 'negative', label: 'Delete room' },
-    }).onOk(() => {
-        router.delete(route('homes.rooms.destroy', [props.home.id, room.id]), {
-            preserveScroll: true,
-            onSuccess: () => $q.notify({ message: `${room.name} deleted.` }),
-        });
+    }).onOk(async () => {
+        try {
+            await store.dispatch('homes/delete_room', room);
+            $q.notify({ message: `${room.name} deleted.` });
+        } catch {
+            $q.notify({ type: 'negative', message: `Couldn't delete ${room.name}. Try again.` });
+        }
     });
 };
 </script>
 
 <template>
-    <AuthenticatedLayout title="Home settings" :subtitle="home.name">
+    <AuthenticatedLayout title="Home settings" :subtitle="home?.name">
         <Head title="Home settings" />
 
         <div class="max-width-lg column" style="gap: 24px">
             <SectionCard title="Home" description="The name everyone in this home sees." icon="sym_r_home" tone="cyan">
-                <q-form v-if="home.can_manage" class="row items-start" style="gap: 12px" @submit="save_name">
+                <q-form v-if="home?.can_manage" class="row items-start" style="gap: 12px" @submit="save_name">
                     <q-input
-                        v-model="name_form.name"
+                        v-model="name"
                         outlined
                         label="Home name"
                         class="col-12 col-sm"
-                        :error="!!name_form.errors.name"
-                        :error-message="name_form.errors.name"
+                        :error="!!name_error"
+                        :error-message="name_error"
                     />
                     <q-btn
                         type="submit"
@@ -100,11 +117,11 @@ const delete_room = (room) => {
                         label="Save"
                         class="col-12 col-sm-auto"
                         style="height: 56px"
-                        :disable="!name_form.isDirty"
-                        :loading="name_form.processing"
+                        :disable="!name_changed"
+                        :loading="saving_name"
                     />
                 </q-form>
-                <div v-else class="text-body1">{{ home.name }}</div>
+                <div v-else class="text-body1">{{ home?.name }}</div>
             </SectionCard>
 
             <SectionCard
@@ -119,16 +136,16 @@ const delete_room = (room) => {
                         :key="room.id"
                         class="room-card"
                         :class="`tone-${room_tone(room.id)}`"
-                        :role="home.can_manage ? 'button' : undefined"
-                        :tabindex="home.can_manage ? 0 : undefined"
-                        @click="home.can_manage && open_room(room)"
-                        @keydown.enter.self="home.can_manage && open_room(room)"
+                        :role="home?.can_manage ? 'button' : undefined"
+                        :tabindex="home?.can_manage ? 0 : undefined"
+                        @click="home?.can_manage && open_room(room)"
+                        @keydown.enter.self="home?.can_manage && open_room(room)"
                     >
                         <div class="row items-start no-wrap">
                             <span class="room-card__icon"><q-icon name="sym_r_meeting_room" size="22px" /></span>
                             <q-space />
                             <q-btn
-                                v-if="home.can_manage"
+                                v-if="home?.can_manage"
                                 flat
                                 round
                                 dense
@@ -164,13 +181,13 @@ const delete_room = (room) => {
                         </div>
                     </div>
 
-                    <button v-if="home.can_manage" type="button" class="room-card room-card--add" @click="open_room()">
+                    <button v-if="home?.can_manage" type="button" class="room-card room-card--add" @click="open_room()">
                         <span class="room-card__icon"><q-icon name="sym_r_add" size="24px" /></span>
                         <span class="room-card__name">Add a room</span>
                     </button>
                 </div>
 
-                <div v-if="!rooms.length && !home.can_manage" class="text-body2 text-muted">No rooms yet.</div>
+                <div v-if="!rooms.length && !home?.can_manage" class="text-body2 text-muted">No rooms yet.</div>
 
                 <div v-if="rooms.length && devices_without_room.length" class="text-body2 text-muted q-mt-md">
                     {{ pluralize(devices_without_room.length, 'device') }} not in a room yet.
@@ -196,11 +213,8 @@ const delete_room = (room) => {
 
         <RoomDialog
             v-model="room_dialog_open"
-            :home_id="home.id"
+            :home_id="home_id"
             :room="editing_room"
-            :rooms="rooms"
-            :devices="devices"
-            :device_types="device_types"
         />
     </AuthenticatedLayout>
 </template>

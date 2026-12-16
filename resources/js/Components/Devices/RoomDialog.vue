@@ -1,10 +1,11 @@
 <script setup>
 // Creates or edits a room together with the devices in it. Ticking a device
 // that is in another room moves it here.
-import { computed, watch } from 'vue';
-import { useForm } from '@inertiajs/vue3';
+import { computed, ref, watch } from 'vue';
 import { useQuasar } from 'quasar';
+import { useStore } from 'vuex';
 import { tone_of } from '@/composables/use_devices';
+import { form_errors } from '@/composables/use_errors';
 
 const props = defineProps({
     modelValue: {
@@ -20,33 +21,30 @@ const props = defineProps({
         type: Object,
         default: null,
     },
-    rooms: {
-        type: Array,
-        default: () => [],
-    },
-    devices: {
-        type: Array,
-        default: () => [],
-    },
-    device_types: {
-        type: Object,
-        default: () => ({}),
-    },
 });
 
 const emit = defineEmits(['update:modelValue']);
 
 const $q = useQuasar();
+const store = useStore();
+
+const rooms = computed(() => store.getters['homes/rooms_of'](props.home_id));
+const devices = computed(() => store.getters['devices/in_home'](props.home_id));
+const type_of = (device) => store.getters['catalog/type_of'](device);
 
 const room_suggestions = ['Living Room', 'Bedroom', 'Kitchen', 'Bathroom', 'Office', 'Hallway', 'Kids Room', 'Garage'];
 
-const form = useForm({
+const form = ref({
     name: '',
     devices: [],
 });
 
+// What the server refused, by field
+const errors = ref({});
+const saving = ref(false);
+
 const suggestions = computed(() => {
-    const taken = props.rooms.map((room) => room.name.toLowerCase());
+    const taken = rooms.value.map((room) => room.name.toLowerCase());
 
     return room_suggestions.filter((name) => !taken.includes(name.toLowerCase()));
 });
@@ -58,9 +56,13 @@ watch(
             return;
         }
 
-        form.name = props.room?.name ?? '';
-        form.devices = props.room ? props.devices.filter((device) => device.room_id === props.room.id).map((device) => device.uuid) : [];
-        form.clearErrors();
+        form.value = {
+            name: props.room?.name ?? '',
+            devices: props.room
+                ? devices.value.filter((device) => device.room_id === props.room.id).map((device) => device.uuid)
+                : [],
+        };
+        errors.value = {};
     },
 );
 
@@ -73,26 +75,29 @@ const device_caption = (device) => {
         return '';
     }
 
-    const room_name = props.rooms.find((room) => room.id === device.room_id)?.name;
+    const room_name = rooms.value.find((room) => room.id === device.room_id)?.name;
 
-    return form.devices.includes(device.uuid) ? `Moves here from ${room_name}` : `In ${room_name}`;
+    return form.value.devices.includes(device.uuid) ? `Moves here from ${room_name}` : `In ${room_name}`;
 };
 
 const close = () => emit('update:modelValue', false);
 
-const save = () => {
-    const options = {
-        preserveScroll: true,
-        onSuccess: () => {
-            close();
-            $q.notify({ type: 'positive', message: props.room ? 'Room saved.' : `${form.name} added.` });
-        },
-    };
+const save = async () => {
+    saving.value = true;
 
-    if (props.room) {
-        form.patch(route('homes.rooms.update', [props.home_id, props.room.id]), options);
-    } else {
-        form.post(route('homes.rooms.store', props.home_id), options);
+    try {
+        const room = await store.dispatch('homes/save_room', {
+            home_id: props.home_id,
+            room_id: props.room?.id,
+            ...form.value,
+        });
+
+        close();
+        $q.notify({ type: 'positive', message: props.room ? 'Room saved.' : `${room.name} added.` });
+    } catch (error) {
+        errors.value = form_errors(error);
+    } finally {
+        saving.value = false;
     }
 };
 </script>
@@ -116,7 +121,7 @@ const save = () => {
                         unelevated
                         no-caps
                         :label="room ? 'Save' : 'Add'"
-                        :loading="form.processing"
+                        :loading="saving"
                     />
                 </div>
 
@@ -126,8 +131,8 @@ const save = () => {
                         outlined
                         autofocus
                         label="Room name"
-                        :error="!!form.errors.name"
-                        :error-message="form.errors.name"
+                        :error="!!errors.name"
+                        :error-message="errors.name"
                     >
                         <template #prepend><q-icon name="sym_r_meeting_room" /></template>
                     </q-input>
@@ -155,8 +160,8 @@ const save = () => {
                     <q-list v-else>
                         <q-item v-for="device in devices" :key="device.uuid" v-ripple tag="label" class="room-dialog__device">
                             <q-item-section avatar>
-                                <span class="room-dialog__icon" :class="`tone-${tone_of(device, device_types[device.type])}`">
-                                    <q-icon :name="device_types[device.type]?.icon ?? 'sym_r_devices'" size="20px" />
+                                <span class="room-dialog__icon" :class="`tone-${tone_of(device, type_of(device))}`">
+                                    <q-icon :name="type_of(device).icon" size="20px" />
                                 </span>
                             </q-item-section>
                             <q-item-section>
@@ -171,7 +176,7 @@ const save = () => {
                         </q-item>
                     </q-list>
 
-                    <div v-if="form.errors.devices" class="text-negative text-caption q-px-sm">{{ form.errors.devices }}</div>
+                    <div v-if="errors.devices" class="text-negative text-caption q-px-sm">{{ errors.devices }}</div>
                 </div>
             </q-form>
         </q-card>

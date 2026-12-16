@@ -5,6 +5,7 @@
 // controls when tapped. Holding it still is a `long-press`: the page opens its
 // controls, or picks it up to move it.
 import { computed, onBeforeUnmount, ref } from 'vue';
+import { useStore } from 'vuex';
 import {
     can_control,
     device_readings,
@@ -23,29 +24,28 @@ const props = defineProps({
         type: Object,
         required: true,
     },
-    abilities: {
-        type: Object,
-        required: true,
-    },
-    device_type: {
-        type: Object,
-        default: () => ({ name: 'Device', icon: 'sym_r_devices', tone: 'cyan' }),
-    },
 });
 
-const emit = defineEmits(['open', 'set-state', 'long-press']);
+const emit = defineEmits(['open', 'long-press']);
+
+const store = useStore();
+
+const abilities = computed(() => store.state.catalog.abilities);
+const device_type = computed(() => store.getters['catalog/type_of'](props.device));
+
+const set_state = (changes) => store.dispatch('devices/set_state', { uuid: props.device.uuid, changes });
 
 const tile = ref(null);
 
-const toggle = computed(() => find_control(props.device, props.abilities, 'toggle'));
-const slider = computed(() => find_control(props.device, props.abilities, 'slider'));
+const toggle = computed(() => find_control(props.device, abilities.value, 'toggle'));
+const slider = computed(() => find_control(props.device, abilities.value, 'slider'));
 const controllable = computed(() => can_control(props.device));
 const switchable = computed(() => Boolean(toggle.value) && controllable.value);
-const on = computed(() => is_on(props.device, props.abilities));
-const active = computed(() => props.device.is_online && is_active(props.device, props.abilities));
+const on = computed(() => is_on(props.device, abilities.value));
+const active = computed(() => props.device.is_online && is_active(props.device, abilities.value));
 
 // A device that only measures, like a sensor, is tinted while it reports
-const readings = computed(() => (props.device.is_online ? device_readings(props.device, props.abilities) : []));
+const readings = computed(() => (props.device.is_online ? device_readings(props.device, abilities.value) : []));
 const reporting = computed(() => !toggle.value && readings.value.length > 0);
 
 // The slider level while it's being dragged across the tile
@@ -80,7 +80,7 @@ const status = computed(() => {
         return `On · ${props.device.state[slider.value.field]}${unit}`;
     }
 
-    return status_text(props.device, props.abilities) || props.device_type.name;
+    return status_text(props.device, abilities.value) || device_type.value.name;
 });
 
 const main_label = computed(() => {
@@ -194,7 +194,7 @@ const on_pointerup = () => {
         suppress_click = true;
         setTimeout(() => (suppress_click = false));
 
-        emit('set-state', slider_changes(props.device, props.abilities, slider.value, drag_value.value));
+        set_state(slider_changes(props.device, abilities.value, slider.value, drag_value.value));
     }
 
     end_gesture();
@@ -211,7 +211,7 @@ const on_main_click = () => {
     }
 
     if (switchable.value) {
-        emit('set-state', { [toggle.value.field]: !on.value });
+        set_state({ [toggle.value.field]: !on.value });
     } else {
         emit('open');
     }

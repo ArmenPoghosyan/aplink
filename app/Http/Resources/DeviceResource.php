@@ -32,9 +32,9 @@ class DeviceResource extends JsonResource
 			'type'			=> $this->type,
 			//* Its own colour family; null for its type's
 			'tone'			=> $this->tone,
+			//* Its board's home; null while the board is in none
+			'home_id'		=> $this->board->home_id,
 			'room_id'		=> $this->room_id,
-			//* The room's name, for lists across homes like the boards page
-			'room'			=> $this->whenLoaded('room', fn() => $this->room?->name),
 			'is_passive'	=> $this->is_passive,
 			//* No channel until the board has announced itself with /iam, and mqtt:listen
 			//* follows its connection from then on

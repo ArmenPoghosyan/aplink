@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Helpers\{Consts, Modes};
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\{BelongsTo, BelongsToMany, HasMany};
+use Illuminate\Support\Collection;
 
 class Device extends Model
 {
@@ -146,6 +147,25 @@ class Device extends Model
 	public function push_state(array $state): void
 	{
 		$this->board->push_states([$this->internal_id => $this->save_command($state)->all()]);
+	}
+
+	/**
+	 * Save the state changes of several devices and push them to their boards
+	 *
+	 * Each board gets one message for all of its devices, so they switch together.
+	 *
+	 * @param Collection<int, Device> $devices with abilities, states and board.channel loaded
+	 * @param array<string, array<string, mixed>> $states each device's changes, keyed by its uuid
+	 * @return void
+	 * @throws \Throwable when the broker can't be reached
+	 */
+	public static function push_states(Collection $devices, array $states): void
+	{
+		$devices->groupBy('board_id')->each(fn($board_devices) => $board_devices->first()->board->push_states(
+			$board_devices->mapWithKeys(fn(Device $device) => [
+				$device->internal_id => $device->save_command($states[$device->uuid])->all(),
+			])->all()
+		));
 	}
 
 	/**

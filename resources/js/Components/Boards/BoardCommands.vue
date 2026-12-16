@@ -2,8 +2,8 @@
 // Ping, Status and Restart for a board. The server waits for the board's
 // answer, a few seconds at most, and a status shows what the board reported.
 import { computed, ref, watch } from 'vue';
-import axios from 'axios';
 import { useQuasar } from 'quasar';
+import { useStore } from 'vuex';
 
 const props = defineProps({
     // At least { uuid, name }
@@ -19,6 +19,7 @@ const props = defineProps({
 });
 
 const $q = useQuasar();
+const store = useStore();
 
 // The command on its way, and the last status the board sent
 const sending = ref(null);
@@ -34,9 +35,7 @@ const send_command = async (command) => {
     sending.value = command;
 
     try {
-        const { data } = await axios.post(route(`boards.${command}`, props.board.uuid));
-
-        return data;
+        return await store.dispatch('boards/command', { uuid: props.board.uuid, command });
     } catch (error) {
         $q.notify({
             type: 'negative',

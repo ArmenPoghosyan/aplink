@@ -3,8 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\SaveRoomRequest;
+use App\Http\Resources\RoomResource;
 use App\Models\{Device, Home, Room};
-use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\{DB, Gate};
 
 class RoomController extends Controller
@@ -14,17 +15,21 @@ class RoomController extends Controller
 	 *
 	 * @param SaveRoomRequest $request
 	 * @param Home $home
-	 * @return RedirectResponse
+	 * @return JsonResponse
 	 */
-	public function store(SaveRoomRequest $request, Home $home): RedirectResponse
+	public function store(SaveRoomRequest $request, Home $home): JsonResponse
 	{
-		DB::transaction(function () use ($request, $home) {
+		$room = DB::transaction(function () use ($request, $home) {
 			$room = $home->rooms()->create($request->safe()->only('name'));
 
 			$this->place_devices($home, $room, $request->validated('devices', []));
+
+			return $room;
 		});
 
-		return back();
+		return success([
+			'room'	=> RoomResource::make($room)->resolve($request),
+		]);
 	}
 
 	/**
@@ -33,9 +38,9 @@ class RoomController extends Controller
 	 * @param SaveRoomRequest $request
 	 * @param Home $home
 	 * @param Room $room
-	 * @return RedirectResponse
+	 * @return JsonResponse
 	 */
-	public function update(SaveRoomRequest $request, Home $home, Room $room): RedirectResponse
+	public function update(SaveRoomRequest $request, Home $home, Room $room): JsonResponse
 	{
 		DB::transaction(function () use ($request, $home, $room) {
 			$room->update($request->safe()->only('name'));
@@ -45,7 +50,9 @@ class RoomController extends Controller
 			}
 		});
 
-		return back();
+		return success([
+			'room'	=> RoomResource::make($room)->resolve($request),
+		]);
 	}
 
 	/**
@@ -53,15 +60,15 @@ class RoomController extends Controller
 	 *
 	 * @param Home $home
 	 * @param Room $room
-	 * @return RedirectResponse
+	 * @return JsonResponse
 	 */
-	public function destroy(Home $home, Room $room): RedirectResponse
+	public function destroy(Home $home, Room $room): JsonResponse
 	{
 		Gate::authorize('update', $home);
 
 		$room->delete();
 
-		return back();
+		return success();
 	}
 
 	/**

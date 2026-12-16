@@ -1,19 +1,17 @@
 <script setup>
 // The user's homes to switch between, then adding a home and the settings of
 // the one on show
+import { computed } from 'vue';
+import { useStore } from 'vuex';
 import { link_to } from '@/composables/use_link';
 import { home_summary } from '@/composables/use_homes';
 
-defineProps({
-    home: {
-        type: Object,
-        required: true,
-    },
-    homes: {
-        type: Array,
-        default: () => [],
-    },
-});
+const store = useStore();
+
+const home = computed(() => store.getters['homes/current']);
+const homes = computed(() => store.state.homes.homes);
+
+const summary = (other_home) => home_summary(store.getters['homes/counts'](other_home.id));
 </script>
 
 <template>
@@ -32,7 +30,7 @@ defineProps({
             <q-item-section avatar><q-icon name="sym_r_home" /></q-item-section>
             <q-item-section>
                 <q-item-label class="text-weight-bold">{{ other_home.name }}</q-item-label>
-                <q-item-label caption>{{ home_summary(other_home) }}</q-item-label>
+                <q-item-label caption>{{ summary(other_home) }}</q-item-label>
             </q-item-section>
             <q-item-section v-if="other_home.id === home.id" side>
                 <q-icon name="sym_r_check" color="primary" />
