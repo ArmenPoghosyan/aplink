@@ -4,12 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Events\DataChanged;
 use App\Helpers\ChangedBy;
-use App\Http\Requests\{OrderDevicesRequest, UpdateDeviceRequest, UpdateDeviceStateRequest, UpdateDevicesStateRequest};
+use App\Http\Requests\{UpdateDeviceRequest, UpdateDeviceStateRequest, UpdateDevicesStateRequest};
 use App\Http\Resources\{DeviceResource, DeviceStateChangeResource};
-use App\Models\{Ability, Device, Home};
+use App\Models\{Ability, Device};
 use Illuminate\Http\{JsonResponse, Request};
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\{DB, Gate};
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
 class DeviceController extends Controller
@@ -22,26 +22,6 @@ class DeviceController extends Controller
 		'day'	=> ['hours' => 24, 'minutes' => 10],
 		'week'	=> ['hours' => 24 * 7, 'minutes' => 60],
 	];
-
-	/**
-	 * Show the home's devices in the given order
-	 *
-	 * @param OrderDevicesRequest $request
-	 * @param Home $home
-	 * @return JsonResponse
-	 */
-	public function order(OrderDevicesRequest $request, Home $home): JsonResponse
-	{
-		DB::transaction(function () use ($request, $home) {
-			foreach ($request->validated('devices') as $position => $uuid) {
-				Device::inHome($home)->where('uuid', $uuid)->update(['position' => $position]);
-			}
-		});
-
-		broadcast(new DataChanged($home->broadcast_channel()))->toOthers();
-
-		return success();
-	}
 
 	/**
 	 * Rename the device, move it to another room or give it another colour family

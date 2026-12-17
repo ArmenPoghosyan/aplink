@@ -7,7 +7,7 @@ use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 /**
- * Creates or edits a room, together with the devices placed in it
+ * Creates or edits a room, together with the devices and scenes placed in it
  */
 class SaveRoomRequest extends FormRequest
 {
@@ -41,6 +41,12 @@ class SaveRoomRequest extends FormRequest
 			'devices.*'	=> [
 				'string',
 				Rule::in($this->home()->devices()->pluck('devices.uuid')),
+			],
+
+			'scenes'	=> 'array',
+			'scenes.*'	=> [
+				'string',
+				Rule::in($this->home()->scenes()->pluck('uuid')),
 			],
 		];
 	}

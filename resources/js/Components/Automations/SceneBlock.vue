@@ -2,7 +2,7 @@
 // A Scene block on an automation's or a scene's board: each time a block fires
 // into it, or an output wired into it turns on, it sets one of the home's other
 // scenes, running its board as the devices are then, and fires on. Scenes are
-// made on the home's devices page.
+// made on the Automations page.
 import { computed, inject } from 'vue';
 import { Handle, Position, useVueFlow } from '@vue-flow/core';
 import { useStore } from 'vuex';
@@ -50,7 +50,7 @@ const devices_text = computed(() =>
 
 const note = computed(() => {
     if (!scenes.value.length) {
-        return 'No scenes to set yet. Make one on the Devices page.';
+        return 'No scenes to set yet. Make one on the Automations page.';
     }
 
     if (props.data.scene && !scene.value) {

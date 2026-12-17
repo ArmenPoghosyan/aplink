@@ -20,9 +20,11 @@ use Illuminate\Support\Facades\Cache;
  * Groups only outline blocks on the board, with a title and a description.
  *
  * A scene is a board that only runs when it's set: from the dashboard, through Google
- * Home, or by a Scene block, as Run now runs an automation. A change of a device's state
- * and the clock don't set it off, so it has no Every or At blocks, and its Between
- * blocks decide only when it's set.
+ * Home, or by a Scene block, as Run now runs an automation, but with the blocks that
+ * nothing is wired into acting in place of Start blocks. A change of a device's state
+ * and the clock don't set it off, so it has no Start, Every or At blocks, and its
+ * Between blocks decide only when it's set. On the dashboard it's shown among the devices, in a
+ * room or in none, at its position.
  *
  * Blocks: [{id, type: "device", position: {x, y}, data: {device: <uuid>}},
  *          {id, type: "start", position, data: {}},
@@ -69,6 +71,8 @@ class Automation extends Model
 	protected $fillable = [
 		'home_id',
 		'is_scene',
+		'room_id',
+		'position',
 		'name',
 		'is_enabled',
 		'blocks',
@@ -128,6 +132,12 @@ class Automation extends Model
 	public function home()
 	{
 		return $this->belongsTo(Home::class);
+	}
+
+	/** @return BelongsTo */
+	public function room()
+	{
+		return $this->belongsTo(Room::class);
 	}
 
 	/** @return HasMany */

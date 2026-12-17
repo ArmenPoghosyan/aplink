@@ -55,9 +55,10 @@ const props = defineProps({
 const $q = useQuasar();
 const store = useStore();
 
-// Set only by hand, a scene has no On switch, and no Every or At blocks
+// Set only by hand, a scene has no On switch, and no Start, Every or At
+// blocks: setting it sets off its blocks that nothing is wired into
 const is_scene = props.automation.is_scene;
-const CLOCK_TRIGGERS = ['every', 'at'];
+const TRIGGERS = ['start', 'every', 'at'];
 
 provide('editable', toRef(props, 'editable'));
 provide(
@@ -68,7 +69,6 @@ provide(
     'automation_uuid',
     computed(() => props.automation.uuid),
 );
-provide('is_scene', props.automation.is_scene);
 
 // The automation at work, as the server tells the open board: the blocks that act
 // and the outputs a run goes along light up for a moment, and the blocks that
@@ -169,9 +169,9 @@ const block_menus = [
         ],
     },
 ];
-// A scene's menus have no blocks that go by the clock
+// A scene's menus have no blocks that set it off
 const menus = is_scene
-    ? block_menus.map((menu) => ({ ...menu, blocks: menu.blocks.filter((block) => !CLOCK_TRIGGERS.includes(block.type)) }))
+    ? block_menus.map((menu) => ({ ...menu, blocks: menu.blocks.filter((block) => !TRIGGERS.includes(block.type)) }))
     : block_menus;
 
 const edge_types = { wire: markRaw(BoardWire) };
@@ -570,7 +570,7 @@ function paste_copied() {
         scenes: store.getters['automations/scenes_in_home'](props.automation.home_uuid)
             .map((scene) => scene.uuid)
             .filter((uuid) => uuid !== props.automation.uuid),
-        left_out_types: is_scene ? CLOCK_TRIGGERS : [],
+        left_out_types: is_scene ? TRIGGERS : [],
     });
 
     if (!pasted) {
@@ -662,8 +662,8 @@ function add_group() {
                 flat
                 round
                 icon="sym_r_arrow_back"
-                :aria-label="is_scene ? 'Back to the devices' : 'Back to automations'"
-                v-bind="link_to(is_scene ? route('homes.show', automation.home_uuid) : route('automations.index'))"
+                aria-label="Back to automations"
+                v-bind="link_to(route('automations.index'))"
             />
 
             <q-input
@@ -852,8 +852,8 @@ function add_group() {
                 <div class="md-title q-mt-md">An empty board</div>
                 <div class="text-body1 text-muted q-mt-sm">
                     <template v-if="editable && is_scene">
-                        Add a Start block and a Set State, and wire the Start into the Set State. Start fires each time the
-                        scene is set.
+                        Add a Set State and pick its devices and their states: it sets them each time the scene is set.
+                        Wire a condition into it to set them only while the condition holds.
                     </template>
                     <template v-else-if="editable">
                         Add a device, a condition and a Set State, then wire the device's state into the condition and the

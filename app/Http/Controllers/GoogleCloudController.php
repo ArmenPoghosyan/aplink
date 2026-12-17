@@ -116,13 +116,14 @@ class GoogleCloudController extends Controller
 		;
 
 		//* Each scene of the user's homes is one more device, that only turns on
-		$scenes = $this->scenes()->map(fn(Automation $scene) => [
+		$scenes = $this->scenes()->load('room')->map(fn(Automation $scene) => [
 			'id'							=> $scene->uuid,
 			'type'							=> 'action.devices.types.SCENE',
 			'traits'						=> ['action.devices.traits.Scene'],
 			'attributes'					=> ['sceneReversible' => false],
 			'willReportState'				=> false,
 			'notificationSupportedByAgent'	=> false,
+			'roomHint'						=> $scene->room?->name,
 			'name'							=> [
 				'name'			=> $scene->name,
 				'nicknames'		=> [$scene->name],

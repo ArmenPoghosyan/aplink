@@ -2,7 +2,7 @@
 
 namespace App\Http\Requests;
 
-use App\Models\{Ability, Automation, Device, Home};
+use App\Models\{Ability, Automation, Device, Home, Room};
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Collection;
@@ -10,15 +10,17 @@ use Illuminate\Validation\Rule;
 
 /**
  * Creates an automation or a scene, or saves its board as it was left: the blocks with
- * their settings and places, the wires, the view and the grid snap (see Automation)
+ * their settings and places, the wires, the view and the grid snap (see Automation).
+ * A scene is also moved to another room with it.
  */
 class SaveAutomationRequest extends FormRequest
 {
 	//* The kinds of blocks on a board. A group is an outline with a title around other blocks.
 	const BLOCK_TYPES = ['device', 'start', 'condition', 'switch', 'and', 'or', 'not', 'between', 'set_state', 'adjust', 'scene', 'every', 'at', 'sleep', 'loop', 'group'];
 
-	//* The blocks that set an automation off by the clock, which a scene, set only by hand, doesn't have
-	const CLOCK_TRIGGERS = ['every', 'at'];
+	//* The blocks that set an automation off, which a scene, set only by hand, doesn't have: when
+	//* it's run by hand, and by the clock. Setting a scene sets off its blocks nothing is wired into.
+	const TRIGGERS = ['start', 'every', 'at'];
 
 	/**
 	 * Determine if the user is authorized to make this request.
@@ -52,6 +54,14 @@ class SaveAutomationRequest extends FormRequest
 			'is_scene'				=> $this->automation() ? 'prohibited' : 'sometimes|boolean',
 			'is_enabled'			=> 'sometimes|boolean',
 			'snap'					=> 'sometimes|boolean',
+			//* The room a scene is shown in on the dashboard, one of its home's, or none
+			'room_uuid'				=> [
+				'sometimes',
+				Rule::prohibitedIf(!$this->is_scene()),
+				'nullable',
+				'uuid',
+				Rule::exists('rooms', 'uuid')->where('home_id', $this->home()->id),
+			],
 
 			'viewport'				=> 'sometimes|nullable|array:x,y,zoom',
 			'viewport.x'			=> 'required_with:viewport|numeric',
@@ -61,7 +71,7 @@ class SaveAutomationRequest extends FormRequest
 			'blocks'				=> 'sometimes|array|max:200',
 			'blocks.*'				=> 'array:id,type,position,data',
 			'blocks.*.id'			=> 'required|string|max:64|distinct',
-			'blocks.*.type'			=> ['required', Rule::in($this->is_scene() ? array_diff(self::BLOCK_TYPES, self::CLOCK_TRIGGERS) : self::BLOCK_TYPES)],
+			'blocks.*.type'			=> ['required', Rule::in($this->is_scene() ? array_diff(self::BLOCK_TYPES, self::TRIGGERS) : self::BLOCK_TYPES)],
 			'blocks.*.position'		=> 'required|array:x,y',
 			'blocks.*.position.x'	=> 'required|numeric',
 			'blocks.*.position.y'	=> 'required|numeric',
@@ -117,7 +127,7 @@ class SaveAutomationRequest extends FormRequest
 	}
 
 	/**
-	 * Get the validated changes, with the blocks in the order they came in
+	 * Get the validated changes, with the blocks in the order they came in and the room by its id
 	 *
 	 * Validation puts the Set State and Adjust blocks, which have rules of their own, first.
 	 *
@@ -130,6 +140,12 @@ class SaveAutomationRequest extends FormRequest
 		if (isset($changes['blocks'])) {
 			ksort($changes['blocks']);
 			$changes['blocks'] = array_values($changes['blocks']);
+		}
+
+		if (array_key_exists('room_uuid', $changes)) {
+			$changes['room_id'] = $changes['room_uuid'] ? Room::where('uuid', $changes['room_uuid'])->value('id') : null;
+
+			unset($changes['room_uuid']);
 		}
 
 		return $changes;

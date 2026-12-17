@@ -35,6 +35,8 @@ class DeviceResource extends JsonResource
 			//* Its board's home; null while the board is in none
 			'home_uuid'		=> $this->board->home?->uuid,
 			'room_uuid'		=> $this->room?->uuid,
+			//* Its place among the home's devices and scenes: null until it's dragged
+			'position'		=> $this->position,
 			'is_passive'	=> $this->is_passive,
 			//* No channel until the board has announced itself with /iam, and mqtt:listen
 			//* follows its connection from then on

@@ -88,6 +88,16 @@ class Home extends Model
 		return $this->hasMany(Automation::class);
 	}
 
+	/**
+	 * Get its automations that are scenes, set only by hand
+	 *
+	 * @return HasMany
+	 */
+	public function scenes()
+	{
+		return $this->automations()->where('is_scene', true);
+	}
+
 	/** @return HasManyThrough */
 	public function devices()
 	{

@@ -1,7 +1,8 @@
 <script setup>
-// A home's scenes, then its devices, grouped by room. On desktops the rooms
-// are also listed beside the devices, to jump to one. A long press on a device
-// opens its controls, or, for those who arrange the home, picks it up to move it.
+// A home's devices and scenes, grouped by room. On desktops the rooms are also
+// listed beside them, to jump to one. A long press on a device opens its
+// controls, or, for those who arrange the home, picks it up to move it. They
+// move scenes the same way.
 import { computed, ref, watch } from 'vue';
 import { Head } from '@inertiajs/vue3';
 import { useStore } from 'vuex';
@@ -9,7 +10,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import DeviceSheet from '@/Components/Devices/DeviceSheet.vue';
 import DeviceTile from '@/Components/Devices/DeviceTile.vue';
 import RoomNav from '@/Components/Homes/RoomNav.vue';
-import SceneTiles from '@/Components/Scenes/SceneTiles.vue';
+import SceneTile from '@/Components/Scenes/SceneTile.vue';
 import { link_to } from '@/composables/use_link';
 import { can_control, find_control, is_on } from '@/composables/use_devices';
 import { use_reorder } from '@/composables/use_reorder';
@@ -33,25 +34,34 @@ watch(
 const home = computed(() => store.getters['homes/find'](props.home_uuid));
 const rooms = computed(() => store.getters['homes/rooms_of'](props.home_uuid));
 const devices = computed(() => store.getters['devices/in_home'](props.home_uuid));
+const scenes = computed(() => store.getters['automations/scenes_in_home'](props.home_uuid));
 const abilities = computed(() => store.state.catalog.abilities);
 
-// Each room with its devices, then the devices without a room. With no rooms
-// at all there is one untitled section of every device.
+// Where they were dragged to, then the others by name
+const by_position = (a, b) => (a.position ?? Infinity) - (b.position ?? Infinity) || a.name.localeCompare(b.name);
+
+// A section of the page: its devices, and its tiles, which are its devices and
+// scenes mixed, in their order. `in_section(room_uuid)` says what's in it.
+const make_section = (key, name, in_section) => {
+    const section_devices = devices.value.filter((device) => in_section(device.room_uuid));
+    const section_scenes = scenes.value.filter((scene) => in_section(scene.room_uuid));
+
+    return { key, name, devices: section_devices, tiles: [...section_devices, ...section_scenes].sort(by_position) };
+};
+
+// Each room, then what's in no room. With no rooms at all there is one
+// untitled section of everything.
 const sections = computed(() => {
     const room_uuids = new Set(rooms.value.map((room) => room.uuid));
-    const list = rooms.value.map((room) => ({
-        key: `room-${room.uuid}`,
-        name: room.name,
-        devices: devices.value.filter((device) => device.room_uuid === room.uuid),
-    }));
-    const without_room = devices.value.filter((device) => !room_uuids.has(device.room_uuid));
+    const list = rooms.value.map((room) => make_section(`room-${room.uuid}`, room.name, (room_uuid) => room_uuid === room.uuid));
+    const without_room = make_section('no-room', 'Not in a room', (room_uuid) => !room_uuids.has(room_uuid));
 
     if (!list.length) {
-        return [{ key: 'devices', name: '', devices: without_room }];
+        return [{ ...without_room, key: 'devices', name: '' }];
     }
 
-    if (without_room.length) {
-        list.push({ key: 'no-room', name: 'Not in a room', devices: without_room });
+    if (without_room.tiles.length) {
+        list.push(without_room);
     }
 
     return list;
@@ -91,45 +101,63 @@ const open_device = (device) => {
     sheet_open.value = true;
 };
 
-// Moving devices around. The section's devices take each other's places at
-// once, and the order is saved for everyone in the home. Let go without
-// moving, the held device opens.
+// Moving devices and scenes around. The section's tiles take each other's
+// places at once, and the order of the whole home, every section as it's
+// shown, is saved for everyone in it. Let go without moving, a held device
+// opens.
 const { dragging, start: pick_up, block_scroll } = use_reorder({
-    on_drop: (section_key, uuids) => store.dispatch('devices/reorder', { home_uuid: props.home_uuid, uuids }),
-    on_hold: (section_key, uuid) => open_device(store.getters['devices/find'](uuid)),
+    on_drop: (section_key, uuids) =>
+        store.dispatch('homes/order', {
+            home_uuid: props.home_uuid,
+            uuids: sections.value.flatMap((section) =>
+                section.key === section_key ? uuids : section.tiles.map((tile) => tile.uuid),
+            ),
+        }),
+    on_hold: (section_key, uuid) => {
+        const device = store.getters['devices/find'](uuid);
+
+        if (device) {
+            open_device(device);
+        }
+    },
 });
 
-const on_long_press = (section, device, x, y) => {
+// `tile` is a device or a scene
+const on_long_press = (section, tile, x, y) => {
     if (!home.value?.can_manage) {
-        open_device(device);
+        // A scene has no controls to open
+        if (!tile.is_scene) {
+            open_device(tile);
+        }
+
         return;
     }
 
     pick_up(
         section.key,
-        section.devices.map((section_device) => section_device.uuid),
-        device.uuid,
+        section.tiles.map((section_tile) => section_tile.uuid),
+        tile.uuid,
         x,
         y,
     );
 };
 
-// A section's devices, in the order they're being dragged into
-const shown_devices = (section) => {
+// A section's tiles, in the order they're being dragged into
+const shown_tiles = (section) => {
     if (dragging.value?.list !== section.key) {
-        return section.devices;
+        return section.tiles;
     }
 
     return dragging.value.keys
-        .map((uuid) => section.devices.find((device) => device.uuid === uuid))
+        .map((uuid) => section.tiles.find((tile) => tile.uuid === uuid))
         .filter(Boolean);
 };
 
-// The device being moved, drawn under the pointer
-const held_device = computed(() => {
+// The device or scene being moved, drawn under the pointer
+const held_tile = computed(() => {
     const uuid = dragging.value?.key;
 
-    return uuid ? store.getters['devices/find'](uuid) : null;
+    return uuid ? (store.getters['devices/find'](uuid) ?? store.getters['automations/find'](uuid)) : null;
 });
 
 const held_style = computed(() => ({
@@ -162,8 +190,6 @@ const held_style = computed(() => ({
             </aside>
 
             <div class="devices-page__sections">
-                <SceneTiles :home_uuid="home_uuid" />
-
                 <div v-if="!rooms.length && home?.can_manage" class="rooms-hint">
                     <q-icon name="sym_r_meeting_room" size="24px" />
                     <div class="col">
@@ -203,7 +229,7 @@ const held_style = computed(() => ({
                     </header>
 
                     <TransitionGroup
-                        v-if="section.devices.length"
+                        v-if="section.tiles.length"
                         tag="div"
                         name="device"
                         class="device-grid"
@@ -211,16 +237,22 @@ const held_style = computed(() => ({
                         @touchmove="block_scroll"
                     >
                         <div
-                            v-for="device in shown_devices(section)"
-                            :key="device.uuid"
+                            v-for="tile in shown_tiles(section)"
+                            :key="tile.uuid"
                             class="device-slot"
-                            :class="{ 'device-slot--held': dragging?.key === device.uuid }"
-                            :data-reorder-key="device.uuid"
+                            :class="{ 'device-slot--held': dragging?.key === tile.uuid }"
+                            :data-reorder-key="tile.uuid"
                         >
+                            <SceneTile
+                                v-if="tile.is_scene"
+                                :scene="tile"
+                                @long-press="(x, y) => on_long_press(section, tile, x, y)"
+                            />
                             <DeviceTile
-                                :device="device"
-                                @open="open_device(device)"
-                                @long-press="(x, y) => on_long_press(section, device, x, y)"
+                                v-else
+                                :device="tile"
+                                @open="open_device(tile)"
+                                @long-press="(x, y) => on_long_press(section, tile, x, y)"
                             />
                         </div>
                     </TransitionGroup>
@@ -229,10 +261,11 @@ const held_style = computed(() => ({
             </div>
         </div>
 
-        <!-- The device being moved, under the finger -->
+        <!-- The device or scene being moved, under the finger -->
         <Teleport to="body">
-            <div v-if="held_device" class="held-device" :style="held_style">
-                <DeviceTile :device="held_device" />
+            <div v-if="held_tile" class="held-device" :style="held_style">
+                <SceneTile v-if="held_tile.is_scene" :scene="held_tile" />
+                <DeviceTile v-else :device="held_tile" />
             </div>
         </Teleport>
 

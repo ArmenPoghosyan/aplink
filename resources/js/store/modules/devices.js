@@ -4,6 +4,9 @@
 import axios from 'axios';
 import { Notify } from 'quasar';
 
+// As the server sends them: by where they were dragged to, then the others by name
+const by_position = (a, b) => (a.position ?? Infinity) - (b.position ?? Infinity) || a.name.localeCompare(b.name);
+
 // Changes still on their way to the boards, by device uuid, so that a refresh
 // in the meantime doesn't undo them on screen
 const pending = new Map();
@@ -128,12 +131,15 @@ export default {
             }
         },
 
-        // The given devices take each other's places, in the given order
-        reorder(state, uuids) {
-            const by_uuid = new Map(state.devices.map((device) => [device.uuid, device]));
-            const moved = uuids.map((uuid) => by_uuid.get(uuid));
+        // { uuid: position }, for the devices dragged to new places
+        set_positions(state, positions) {
+            for (const device of state.devices) {
+                if (device.uuid in positions) {
+                    device.position = positions[device.uuid];
+                }
+            }
 
-            state.devices = state.devices.map((device) => (uuids.includes(device.uuid) ? moved.shift() : device));
+            state.devices.sort(by_position);
         },
 
         // The given devices move into the room, the home's others leave it
@@ -180,20 +186,6 @@ export default {
             const { data } = await axios.patch(route('devices.update', uuid), changes);
 
             commit('put', data.device);
-        },
-
-        // The devices take each other's places, and the home's order is saved
-        // for everyone in it
-        async reorder({ commit, getters }, { home_uuid, uuids }) {
-            commit('reorder', uuids);
-
-            try {
-                await axios.patch(route('homes.devices.order', home_uuid), {
-                    devices: getters.in_home(home_uuid).map((device) => device.uuid),
-                });
-            } catch {
-                Notify.create({ type: 'negative', message: "Couldn't save the new order." });
-            }
         },
     },
 };

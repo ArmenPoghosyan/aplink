@@ -3,9 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Events\DataChanged;
-use App\Http\Requests\SaveHomeRequest;
+use App\Http\Requests\{OrderTilesRequest, SaveHomeRequest};
 use App\Http\Resources\HomeResource;
-use App\Models\{Automation, Home, User};
+use App\Models\{Automation, Device, Home, User};
 use Illuminate\Http\{JsonResponse, RedirectResponse, Request};
 use Illuminate\Support\Facades\{DB, Gate};
 use Inertia\{Inertia, Response};
@@ -128,5 +128,29 @@ class HomeController extends Controller
 		return success([
 			'home'	=> HomeResource::make($home)->resolve($request),
 		]);
+	}
+
+	/**
+	 * Show the home's devices and scenes in the given order, the same for everyone in it
+	 *
+	 * @param OrderTilesRequest $request
+	 * @param Home $home
+	 * @return JsonResponse
+	 */
+	public function order(OrderTilesRequest $request, Home $home): JsonResponse
+	{
+		$scene_uuids = $home->scenes()->pluck('uuid')->flip();
+
+		DB::transaction(function () use ($request, $home, $scene_uuids) {
+			foreach ($request->validated('tiles') as $position => $uuid) {
+				$tiles = $scene_uuids->has($uuid) ? $home->scenes() : Device::inHome($home);
+
+				$tiles->where('uuid', $uuid)->update(['position' => $position]);
+			}
+		});
+
+		broadcast(new DataChanged($home->broadcast_channel()))->toOthers();
+
+		return success();
 	}
 }

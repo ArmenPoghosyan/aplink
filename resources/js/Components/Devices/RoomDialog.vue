@@ -1,6 +1,6 @@
 <script setup>
-// Creates or edits a room together with the devices in it. Ticking a device
-// that is in another room moves it here.
+// Creates or edits a room together with the devices and scenes in it. Ticking
+// one that is in another room moves it here.
 import { computed, ref, watch } from 'vue';
 import { useQuasar } from 'quasar';
 import { useStore } from 'vuex';
@@ -30,6 +30,7 @@ const store = useStore();
 
 const rooms = computed(() => store.getters['homes/rooms_of'](props.home_uuid));
 const devices = computed(() => store.getters['devices/in_home'](props.home_uuid));
+const scenes = computed(() => store.getters['automations/scenes_in_home'](props.home_uuid));
 const type_of = (device) => store.getters['catalog/type_of'](device);
 
 const room_suggestions = ['Living Room', 'Bedroom', 'Kitchen', 'Bathroom', 'Office', 'Hallway', 'Kids Room', 'Garage'];
@@ -37,6 +38,7 @@ const room_suggestions = ['Living Room', 'Bedroom', 'Kitchen', 'Bathroom', 'Offi
 const form = ref({
     name: '',
     devices: [],
+    scenes: [],
 });
 
 // What the server refused, by field
@@ -56,28 +58,31 @@ watch(
             return;
         }
 
+        const in_room = (list) => (props.room ? list.filter((item) => item.room_uuid === props.room.uuid).map((item) => item.uuid) : []);
+
         form.value = {
             name: props.room?.name ?? '',
-            devices: props.room
-                ? devices.value.filter((device) => device.room_uuid === props.room.uuid).map((device) => device.uuid)
-                : [],
+            devices: in_room(devices.value),
+            scenes: in_room(scenes.value),
         };
         errors.value = {};
     },
 );
 
-const device_caption = (device) => {
-    if (device.room_uuid === null) {
+// Where a device or a scene is now, and whether it moves here: `ticked` is the
+// list of the form it's ticked in
+const place_caption = (item, ticked) => {
+    if (item.room_uuid === null) {
         return 'Not in a room';
     }
 
-    if (device.room_uuid === props.room?.uuid) {
+    if (item.room_uuid === props.room?.uuid) {
         return '';
     }
 
-    const room_name = rooms.value.find((room) => room.uuid === device.room_uuid)?.name;
+    const room_name = rooms.value.find((room) => room.uuid === item.room_uuid)?.name;
 
-    return form.value.devices.includes(device.uuid) ? `Moves here from ${room_name}` : `In ${room_name}`;
+    return ticked.includes(item.uuid) ? `Moves here from ${room_name}` : `In ${room_name}`;
 };
 
 const close = () => emit('update:modelValue', false);
@@ -166,8 +171,8 @@ const save = async () => {
                             </q-item-section>
                             <q-item-section>
                                 <q-item-label class="text-weight-bold">{{ device.name }}</q-item-label>
-                                <q-item-label v-if="device_caption(device)" caption>
-                                    {{ device_caption(device) }}
+                                <q-item-label v-if="place_caption(device, form.devices)" caption>
+                                    {{ place_caption(device, form.devices) }}
                                 </q-item-label>
                             </q-item-section>
                             <q-item-section side>
@@ -177,6 +182,31 @@ const save = async () => {
                     </q-list>
 
                     <div v-if="errors.devices" class="text-negative text-caption q-px-sm">{{ errors.devices }}</div>
+
+                    <template v-if="scenes.length">
+                        <div class="md-title-small text-muted q-px-sm q-mt-lg q-mb-sm">Scenes in this room</div>
+
+                        <q-list>
+                            <q-item v-for="scene in scenes" :key="scene.uuid" v-ripple tag="label" class="room-dialog__device">
+                                <q-item-section avatar>
+                                    <span class="room-dialog__icon tone-amber">
+                                        <q-icon name="sym_r_auto_awesome" size="20px" />
+                                    </span>
+                                </q-item-section>
+                                <q-item-section>
+                                    <q-item-label class="text-weight-bold">{{ scene.name }}</q-item-label>
+                                    <q-item-label v-if="place_caption(scene, form.scenes)" caption>
+                                        {{ place_caption(scene, form.scenes) }}
+                                    </q-item-label>
+                                </q-item-section>
+                                <q-item-section side>
+                                    <q-checkbox v-model="form.scenes" :val="scene.uuid" color="primary" />
+                                </q-item-section>
+                            </q-item>
+                        </q-list>
+
+                        <div v-if="errors.scenes" class="text-negative text-caption q-px-sm">{{ errors.scenes }}</div>
+                    </template>
                 </div>
             </q-form>
         </q-card>

@@ -46,7 +46,9 @@ use Illuminate\Support\{Carbon, Collection};
  * water it".
  *
  * Run by hand, besides its Start blocks firing, the outputs that are on as the
- * devices are now run the blocks after them, as if they had just turned on.
+ * devices are now run the blocks after them, as if they had just turned on. A scene
+ * has no Start blocks: when it's set, its Set State, Adjust, Scene, Sleep and Loop
+ * blocks that nothing is wired into act, as if a Start had fired into them.
  *
  * A Sleep or a Loop started again while it waits starts over.
  *
@@ -67,6 +69,10 @@ class AutomationRun
 
 	//* The blocks that do something the moment an output wired into them turns on
 	const DOING = ['set_state', 'adjust', 'scene', 'sleep'];
+
+	//* The blocks a scene sets off when it's set, those of them nothing is wired into:
+	//* a scene has no Start blocks
+	const SCENE_ROOTS = ['set_state', 'adjust', 'scene', 'sleep', 'loop'];
 
 	//* The board's blocks, keyed by id
 	private Collection $blocks;
@@ -175,8 +181,9 @@ class AutomationRun
 	}
 
 	/**
-	 * Run by hand, or set a scene: the Start blocks fire, and the outputs that are on, as
-	 * the devices are now, run the blocks after them as if they had just turned on
+	 * Run by hand, or set a scene: the Start blocks fire, or the blocks of a scene that
+	 * nothing is wired into act, and the outputs that are on, as the devices are now, run
+	 * the blocks after them as if they had just turned on
 	 *
 	 * @param User|null $user who ran it; none when a Scene block set the scene
 	 * @return void
@@ -189,6 +196,14 @@ class AutomationRun
 
 		foreach ($this->blocks->where('type', 'start') as $start) {
 			$this->fire($start['id'], 'out');
+		}
+
+		if ($this->automation->is_scene) {
+			foreach ($this->blocks->whereIn('type', self::SCENE_ROOTS) as $block) {
+				if ($this->wires_into($block['id'])->isEmpty()) {
+					$this->reach($block);
+				}
+			}
 		}
 
 		//* What the devices and the time of day decide

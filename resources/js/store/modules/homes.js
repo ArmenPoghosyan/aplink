@@ -1,5 +1,6 @@
 // The user's homes with their rooms, and the home on show
 import axios from 'axios';
+import { Notify } from 'quasar';
 
 const by_name = (a, b) => a.name.localeCompare(b.name);
 
@@ -102,24 +103,43 @@ export default {
         },
 
         // Creates the room, or changes it when room_uuid is given, with exactly
-        // the given devices in it. Resolves to the room.
-        async save_room({ commit }, { home_uuid, room_uuid = null, name, devices }) {
+        // the given devices and scenes in it. Resolves to the room.
+        async save_room({ commit }, { home_uuid, room_uuid = null, name, devices, scenes }) {
             const { data } = room_uuid
-                ? await axios.patch(route('homes.rooms.update', [home_uuid, room_uuid]), { name, devices })
-                : await axios.post(route('homes.rooms.store', home_uuid), { name, devices });
+                ? await axios.patch(route('homes.rooms.update', [home_uuid, room_uuid]), { name, devices, scenes })
+                : await axios.post(route('homes.rooms.store', home_uuid), { name, devices, scenes });
+
+            const placed = { home_uuid, room_uuid: data.room.uuid };
 
             commit('put_room', data.room);
-            commit('devices/place_in_room', { home_uuid, room_uuid: data.room.uuid, uuids: devices }, { root: true });
+            commit('devices/place_in_room', { ...placed, uuids: devices }, { root: true });
+            commit('automations/place_in_room', { ...placed, uuids: scenes }, { root: true });
 
             return data.room;
         },
 
-        // Its devices stay in the home, without a room
+        // Its devices and scenes stay in the home, without a room
         async delete_room({ commit }, room) {
             await axios.delete(route('homes.rooms.destroy', [room.home_uuid, room.uuid]));
 
             commit('remove_room', room.uuid);
             commit('devices/leave_room', room.uuid, { root: true });
+            commit('automations/leave_room', room.uuid, { root: true });
+        },
+
+        // The home's devices and scenes, mixed, in the order the dashboard shows
+        // them now. Saved for everyone in the home.
+        async order({ commit }, { home_uuid, uuids }) {
+            const positions = Object.fromEntries(uuids.map((uuid, position) => [uuid, position]));
+
+            commit('devices/set_positions', positions, { root: true });
+            commit('automations/set_positions', positions, { root: true });
+
+            try {
+                await axios.patch(route('homes.order', home_uuid), { tiles: uuids });
+            } catch {
+                Notify.create({ type: 'negative', message: "Couldn't save the new order." });
+            }
         },
     },
 };

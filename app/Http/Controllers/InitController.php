@@ -43,7 +43,7 @@ class InitController extends Controller
 					->get()
 			)->resolve($request),
 			'automations'		=> AutomationResource::collection(
-				Automation::whereIn('home_id', $home_ids)->with('home', 'timers')->orderBy('name')->get()
+				Automation::whereIn('home_id', $home_ids)->with('home', 'room', 'timers')->orderBy('name')->get()
 			)->resolve($request),
 			'boards'			=> BoardResource::collection(
 				$user->boards()->with('home', 'channel')->orderBy('name')->get()

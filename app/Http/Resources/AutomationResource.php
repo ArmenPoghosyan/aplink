@@ -9,7 +9,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 /**
  * An automation as the web interface sees it, with its board as it was left
  *
- * Expects home to be loaded, and timers when there are several.
+ * Expects home to be loaded, and room and timers when there are several.
  *
  * @mixin Automation
  */
@@ -27,6 +27,10 @@ class AutomationResource extends JsonResource
 			'home_uuid'		=> $this->home->uuid,
 			//* Set only by hand: from the dashboard, through Google Home or by a Scene block
 			'is_scene'		=> $this->is_scene,
+			//* Where a scene is shown on the dashboard, among the devices: null for none,
+			//* or until it's dragged. Automations have neither.
+			'room_uuid'		=> $this->room?->uuid,
+			'position'		=> $this->position,
 			'name'			=> $this->name,
 			'is_enabled'	=> $this->is_enabled,
 			'blocks'		=> array_map($this->block(...), $this->blocks),

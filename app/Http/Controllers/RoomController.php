@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\{DB, Gate};
 class RoomController extends Controller
 {
 	/**
-	 * Create a room and move the chosen devices into it
+	 * Create a room and move the chosen devices and scenes into it
 	 *
 	 * @param SaveRoomRequest $request
 	 * @param Home $home
@@ -24,6 +24,7 @@ class RoomController extends Controller
 			$room = $home->rooms()->create($request->safe()->only('name'));
 
 			$this->place_devices($home, $room, $request->validated('devices', []));
+			$this->place_scenes($home, $room, $request->validated('scenes', []));
 
 			return $room;
 		});
@@ -36,7 +37,7 @@ class RoomController extends Controller
 	}
 
 	/**
-	 * Rename a room and, when given, change which devices are in it
+	 * Rename a room and, when given, change which devices and scenes are in it
 	 *
 	 * @param SaveRoomRequest $request
 	 * @param Home $home
@@ -51,6 +52,10 @@ class RoomController extends Controller
 			if ($request->has('devices')) {
 				$this->place_devices($home, $room, $request->validated('devices', []));
 			}
+
+			if ($request->has('scenes')) {
+				$this->place_scenes($home, $room, $request->validated('scenes', []));
+			}
 		});
 
 		broadcast(new DataChanged($home->broadcast_channel()))->toOthers();
@@ -61,7 +66,7 @@ class RoomController extends Controller
 	}
 
 	/**
-	 * Delete a room, its devices stay in the home without a room
+	 * Delete a room, its devices and scenes stay in the home without a room
 	 *
 	 * @param Home $home
 	 * @param Room $room
@@ -95,5 +100,21 @@ class RoomController extends Controller
 
 		//* Mass updates fire no Device events
 		$home->forget_cached_devices();
+	}
+
+	/**
+	 * Make the given scenes the only ones in the room
+	 *
+	 * The listed scenes move in from wherever they were, the rest leave the room.
+	 *
+	 * @param Home $home
+	 * @param Room $room
+	 * @param array<int, string> $uuids
+	 * @return void
+	 */
+	private function place_scenes(Home $home, Room $room, array $uuids): void
+	{
+		$home->scenes()->where('room_id', $room->id)->whereNotIn('uuid', $uuids)->update(['room_id' => null]);
+		$home->scenes()->whereIn('uuid', $uuids)->update(['room_id' => $room->id]);
 	}
 }

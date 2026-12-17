@@ -1,6 +1,7 @@
 // The automations and the scenes of the user's homes, each with its board as
 // it was left: blocks, wires, view and grid snap, and when its waiting blocks
-// fire next. A scene is a board set only by hand (is_scene).
+// fire next. A scene is a board set only by hand (is_scene), shown on the
+// dashboard among the devices: in a room or in none, at its position.
 import axios from 'axios';
 
 const by_name = (a, b) => a.name.localeCompare(b.name);
@@ -20,6 +21,12 @@ export default {
 
         scenes_in_home: (state) => (home_uuid) =>
             state.automations.filter((automation) => automation.home_uuid === home_uuid && automation.is_scene),
+
+        // The devices a scene's Set State and Adjust blocks set, that are still in its home
+        devices_of: (state, getters, root_state, root_getters) => (scene) =>
+            [...new Set(scene.blocks.flatMap((block) => block.data.devices ?? []))]
+                .map((uuid) => root_getters['devices/find'](uuid))
+                .filter((device) => device?.home_uuid === scene.home_uuid),
     },
 
     mutations: {
@@ -52,6 +59,34 @@ export default {
         remove(state, uuid) {
             state.automations = state.automations.filter((automation) => automation.uuid !== uuid);
         },
+
+        // { uuid: position }, for the scenes dragged to new places
+        set_positions(state, positions) {
+            for (const automation of state.automations) {
+                if (automation.uuid in positions) {
+                    automation.position = positions[automation.uuid];
+                }
+            }
+        },
+
+        // The given scenes move into the room, the home's others leave it
+        place_in_room(state, { home_uuid, room_uuid, uuids }) {
+            for (const automation of state.automations) {
+                if (uuids.includes(automation.uuid)) {
+                    automation.room_uuid = room_uuid;
+                } else if (automation.home_uuid === home_uuid && automation.room_uuid === room_uuid) {
+                    automation.room_uuid = null;
+                }
+            }
+        },
+
+        leave_room(state, room_uuid) {
+            for (const automation of state.automations) {
+                if (automation.room_uuid === room_uuid) {
+                    automation.room_uuid = null;
+                }
+            }
+        },
     },
 
     actions: {
@@ -64,7 +99,7 @@ export default {
             return data.automation;
         },
 
-        // Any of name, is_enabled, blocks, wires, viewport and snap
+        // Any of name, is_enabled, blocks, wires, viewport and snap, and a scene's room_uuid
         async update({ commit }, { uuid, changes }) {
             const { data } = await axios.patch(route('automations.update', uuid), changes);
 
