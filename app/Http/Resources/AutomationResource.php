@@ -25,6 +25,8 @@ class AutomationResource extends JsonResource
 		return [
 			'uuid'			=> $this->uuid,
 			'home_uuid'		=> $this->home->uuid,
+			//* Set only by hand: from the dashboard, through Google Home or by a Scene block
+			'is_scene'		=> $this->is_scene,
 			'name'			=> $this->name,
 			'is_enabled'	=> $this->is_enabled,
 			'blocks'		=> array_map($this->block(...), $this->blocks),

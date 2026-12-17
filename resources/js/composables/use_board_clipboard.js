@@ -2,7 +2,8 @@
 // between them, go to a clipboard all boards in this browser share, so they
 // paste into the same board or into another one. Pasted, they are new blocks
 // with the same settings. On a board of another home, the devices and scenes
-// that aren't in it are left out: a Device block of one is left out whole.
+// that aren't in it are left out: a Device block of one is left out whole. On
+// a scene's board, the blocks that go by the clock are left out.
 import { block_id } from '@/composables/use_automations';
 
 const KEY = 'aplink.board.clipboard';
@@ -25,8 +26,9 @@ export function copy_blocks(blocks, wires) {
 
 // The copied blocks, ready to add to a board, their top left corner at `at`:
 // { blocks, wires, left_out }, or null when nothing was copied.
-// devices: the board's home's devices; scenes: its scenes' uuids.
-export function pasted_blocks({ at, devices, scenes }) {
+// devices: the board's home's devices; scenes: the uuids of the scenes it can set;
+// left_out_types: the kinds of blocks the board can't have.
+export function pasted_blocks({ at, devices, scenes, left_out_types = [] }) {
     const clipboard = read();
 
     if (!clipboard?.blocks?.length) {
@@ -36,7 +38,10 @@ export function pasted_blocks({ at, devices, scenes }) {
     const in_home = new Map(devices.map((device) => [device.uuid, device]));
     const fit = (block) => fit_to_home(block, in_home, new Set(scenes));
 
-    const kept = clipboard.blocks.map(fit).filter(Boolean);
+    const kept = clipboard.blocks
+        .filter((block) => !left_out_types.includes(block.type))
+        .map(fit)
+        .filter(Boolean);
 
     // New ids, and the same places relative to each other
     const new_ids = new Map(kept.map((block) => [block.id, block_id(block.type)]));

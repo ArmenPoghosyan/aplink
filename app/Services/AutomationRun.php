@@ -3,7 +3,7 @@
 namespace App\Services;
 
 use App\Events\AutomationRan;
-use App\Models\{Ability, Automation, AutomationLog, AutomationTimer, Device, Scene, User};
+use App\Models\{Ability, Automation, AutomationLog, AutomationTimer, Device, User};
 use Illuminate\Support\{Carbon, Collection};
 
 /**
@@ -30,8 +30,8 @@ use Illuminate\Support\{Carbon, Collection};
  *
  * The moment an output turns on, the blocks after it that do something run: a Set
  * State sets its devices' states and fires on, an Adjust raises or lowers them by
- * an amount or toggles them and fires on, a Scene sets its scene's states and fires
- * on, a Sleep waits and fires on. A Loop repeats: while it
+ * an amount or toggles them and fires on, a Scene sets its scene (runs its board, see
+ * Automation) and fires on, a Sleep waits and fires on. A Loop repeats: while it
  * counts and its state is known and doesn't hold, its Do fires every so often, and
  * once the state holds, its Done. One without "until" repeats on and on while it
  * counts, and has no Done. It starts the moment it has to repeat, or once its board
@@ -175,15 +175,17 @@ class AutomationRun
 	}
 
 	/**
-	 * Run by hand: the Start blocks fire, and the outputs that are on, as the devices
-	 * are now, run the blocks after them as if they had just turned on
+	 * Run by hand, or set a scene: the Start blocks fire, and the outputs that are on, as
+	 * the devices are now, run the blocks after them as if they had just turned on
 	 *
-	 * @param User $user who ran it
+	 * @param User|null $user who ran it; none when a Scene block set the scene
 	 * @return void
 	 */
-	public function run_now(User $user): void
+	public function run_now(?User $user): void
 	{
-		$this->cause = ['cause' => AutomationLog::CAUSE_RUN_NOW, 'user_id' => $user->id];
+		$this->cause = $user
+			? ['cause' => AutomationLog::CAUSE_RUN_NOW, 'user_id' => $user->id]
+			: ['cause' => AutomationLog::CAUSE_SCENE_BLOCK];
 
 		foreach ($this->blocks->where('type', 'start') as $start) {
 			$this->fire($start['id'], 'out');
@@ -413,20 +415,24 @@ class AutomationRun
 	}
 
 	/**
-	 * Take the states a Scene block's scene sets, and fire on
+	 * Set a Scene block's scene, and fire on
 	 *
-	 * The scene is one of the home's. One that was removed, or not picked yet, sets nothing.
+	 * The scene is one of the home's, and sets its states right away, before those of
+	 * this run. One that was removed, or not picked yet, sets nothing.
 	 *
 	 * @param array $block
 	 * @return void
 	 */
 	private function scene(array $block): void
 	{
-		$uuid	= $block['data']['scene'] ?? null;
-		$scene	= $uuid ? Scene::where('home_id', $this->automation->home_id)->where('uuid', $uuid)->first() : null;
+		$uuid = $block['data']['scene'] ?? null;
 
-		foreach ($scene?->states ?? [] as $uuid => $state) {
-			$this->states[$uuid] = [...$this->states[$uuid] ?? [], ...$state];
+		if ($uuid) {
+			Automation::where('home_id', $this->automation->home_id)
+				->where('is_scene', true)
+				->where('uuid', $uuid)
+				->first()
+				?->run_now(null);
 		}
 
 		$this->fire($block['id'], 'out');

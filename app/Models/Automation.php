@@ -19,6 +19,11 @@ use Illuminate\Support\Facades\Cache;
  *
  * Groups only outline blocks on the board, with a title and a description.
  *
+ * A scene is a board that only runs when it's set: from the dashboard, through Google
+ * Home, or by a Scene block, as Run now runs an automation. A change of a device's state
+ * and the clock don't set it off, so it has no Every or At blocks, and its Between
+ * blocks decide only when it's set.
+ *
  * Blocks: [{id, type: "device", position: {x, y}, data: {device: <uuid>}},
  *          {id, type: "start", position, data: {}},
  *          {id, type: "condition", position, data: {operator: ">", value: 25}},
@@ -26,7 +31,7 @@ use Illuminate\Support\Facades\Cache;
  *          {id, type: "and", "or" or "not", position, data: {}},
  *          {id, type: "set_state", position, data: {devices: [<uuid>, ...], state: {on: true}}},
  *          {id, type: "adjust", position, data: {devices: [<uuid>, ...], by: {brightness: -10}, toggle: ["on_off"]}},
- *          {id, type: "scene", position, data: {scene: <uuid>}},
+ *          {id, type: "scene", position, data: {scene: <a scene's uuid>}},
  *          {id, type: "every" or "sleep", position, data: {amount: 5, unit: "minutes"}},
  *          {id, type: "at", position, data: {when: "time", time: "07:30", offset: 0, days: [1, 2, 3, 4, 5]}},
  *          {id, type: "between", position, data: {from: {when: "sunset", offset: -15}, to: {when: "time", time: "06:00"}, days}},
@@ -58,8 +63,12 @@ class Automation extends Model
 	//* How many automations are setting states right now, one inside the other
 	private static int $depth = 0;
 
+	//* The scenes being set right now, one inside the other, by id
+	private static array $setting = [];
+
 	protected $fillable = [
 		'home_id',
+		'is_scene',
 		'name',
 		'is_enabled',
 		'blocks',
@@ -69,6 +78,7 @@ class Automation extends Model
 	];
 
 	protected $casts = [
+		'is_scene'		=> 'boolean',
 		'is_enabled'	=> 'boolean',
 		'blocks'		=> 'array',
 		'wires'			=> 'array',
@@ -78,6 +88,7 @@ class Automation extends Model
 
 	//* A new automation is on, with an empty board whose blocks snap to the grid
 	protected $attributes = [
+		'is_scene'		=> false,
 		'is_enabled'	=> true,
 		'blocks'		=> '[]',
 		'wires'			=> '[]',
@@ -156,6 +167,8 @@ class Automation extends Model
 	/**
 	 * Get the enabled automations of the device's home that read its states
 	 *
+	 * A scene never runs for a change: only being set sets it off.
+	 *
 	 * @param Device $device
 	 * @return Collection<int, Automation>
 	 */
@@ -194,14 +207,26 @@ class Automation extends Model
 	}
 
 	/**
-	 * Run the automation by hand, as the devices are now: its Start blocks fire too
+	 * Run the automation by hand, or set the scene, as the devices are now: its Start blocks fire too
 	 *
-	 * @param User $user who ran it
+	 * A scene that's being set already, as one that sets another that sets it back, isn't set again.
+	 *
+	 * @param User|null $user who ran it; none when a Scene block set the scene
 	 * @return void
 	 */
-	public function run_now(User $user): void
+	public function run_now(?User $user): void
 	{
-		(new AutomationRun($this))->run_now($user);
+		if (in_array($this->id, self::$setting)) {
+			return;
+		}
+
+		self::$setting[] = $this->id;
+
+		try {
+			(new AutomationRun($this))->run_now($user);
+		} finally {
+			array_pop(self::$setting);
+		}
 	}
 
 	/**
@@ -224,7 +249,8 @@ class Automation extends Model
 	 */
 	public function start_loops(): void
 	{
-		if ($this->is_enabled && collect($this->blocks)->contains('type', 'loop')) {
+		//* A scene's Loops start only when it's set
+		if ($this->is_enabled && !$this->is_scene && collect($this->blocks)->contains('type', 'loop')) {
 			(new AutomationRun($this))->start_loops();
 		}
 	}
@@ -244,7 +270,25 @@ class Automation extends Model
 		self::$depth++;
 
 		try {
-			Device::set_home_states($this->home_id, $states, ChangedBy::automation($this));
+			$devices = Device::inHome($this->home_id)
+				->whereIn('uuid', array_keys($states))
+				->where('is_passive', false)
+				->with('abilities', 'states', 'board.channel')
+				->get()
+				//* No channel until the board has announced itself with /iam
+				->filter(fn(Device $device) => $device->board->channel);
+
+			$states = $devices->mapWithKeys(function (Device $device) use ($states) {
+				$fields = $device->abilities->map(fn(Ability $ability) => Ability::get_ability_field($ability->id));
+
+				return [$device->uuid => array_intersect_key($states[$device->uuid], $fields->flip()->all())];
+			})->filter();
+
+			Device::push_states(
+				$devices->filter(fn(Device $device) => $states->has($device->uuid)),
+				$states->all(),
+				ChangedBy::automation($this),
+			);
 		} catch (\Throwable $th) {
 			report($th);
 		} finally {
@@ -258,14 +302,15 @@ class Automation extends Model
 	 * While the automation is on, each Every and At block has a timer for its next
 	 * time, and each Between block for when its window next opens or closes. A Sleep
 	 * that's waiting and a Loop that's repeating go on, unless their block was
-	 * removed. Switched off, it has none.
+	 * removed. Switched off, it has none. A scene has only those of its Sleeps and Loops.
 	 *
 	 * @return void
 	 */
 	public function set_timers(): void
 	{
 		$blocks	= collect($this->is_enabled ? $this->blocks : []);
-		$due	= $blocks->whereIn('type', self::CLOCK_BLOCKS)
+		//* A scene doesn't go by the clock
+		$due	= $blocks->whereIn('type', $this->is_scene ? [] : self::CLOCK_BLOCKS)
 			->mapWithKeys(fn(array $block) => [$block['id'] => $this->next_time($block)])
 			->filter();
 
@@ -352,7 +397,7 @@ class Automation extends Model
 	}
 
 	/**
-	 * Get the home's enabled automations, cached until one of them changes
+	 * Get the home's enabled automations, not its scenes, cached until one of them changes
 	 *
 	 * @param int $home_id
 	 * @return Collection<int, Automation>
@@ -360,6 +405,7 @@ class Automation extends Model
 	private static function enabled_in_home(int $home_id): Collection
 	{
 		return Cache::rememberForever(self::cache_key($home_id), fn() => self::where('home_id', $home_id)
+			->where('is_scene', false)
 			->where('is_enabled', true)
 			->get(['id', 'uuid', 'home_id', 'blocks', 'wires']));
 	}

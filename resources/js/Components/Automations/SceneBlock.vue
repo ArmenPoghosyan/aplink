@@ -1,7 +1,8 @@
 <script setup>
-// A Scene block on an automation's board: each time a block fires into it, or
-// an output wired into it turns on, it sets one of the home's scenes, as the
-// scene is then, and fires on. Scenes are made on the home's devices page.
+// A Scene block on an automation's or a scene's board: each time a block fires
+// into it, or an output wired into it turns on, it sets one of the home's other
+// scenes, running its board as the devices are then, and fires on. Scenes are
+// made on the home's devices page.
 import { computed, inject } from 'vue';
 import { Handle, Position, useVueFlow } from '@vue-flow/core';
 import { useStore } from 'vuex';
@@ -29,15 +30,19 @@ const props = defineProps({
 const store = useStore();
 const editable = inject('editable');
 const home_uuid = inject('home_uuid');
+const board_uuid = inject('automation_uuid');
 const { updateNodeData } = useVueFlow();
 
-const scenes = computed(() => store.getters['scenes/in_home'](home_uuid.value));
+// A scene doesn't set itself
+const scenes = computed(() =>
+    store.getters['automations/scenes_in_home'](home_uuid.value).filter((scene) => scene.uuid !== board_uuid.value),
+);
 const options = computed(() => scenes.value.map((scene) => ({ value: scene.uuid, label: scene.name })));
 const scene = computed(() => scenes.value.find((scene) => scene.uuid === props.data.scene) ?? null);
 
-// The devices it sets, e.g. "Lamp, Fan"
+// The devices its Set State and Adjust blocks set, e.g. "Lamp, Fan"
 const devices_text = computed(() =>
-    Object.keys(scene.value?.states ?? {})
+    [...new Set((scene.value?.blocks ?? []).flatMap((block) => block.data.devices ?? []))]
         .map((uuid) => store.getters['devices/find'](uuid)?.name)
         .filter(Boolean)
         .join(', '),
@@ -45,7 +50,7 @@ const devices_text = computed(() =>
 
 const note = computed(() => {
     if (!scenes.value.length) {
-        return 'No scenes yet. Make one on the Devices page.';
+        return 'No scenes to set yet. Make one on the Devices page.';
     }
 
     if (props.data.scene && !scene.value) {

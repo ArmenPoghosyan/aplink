@@ -16,7 +16,7 @@ const with_pending = (device) => ({
 
 // Shows { uuid: changes } at once and sends them with send(), which resolves
 // to { uuid: state } as the server saved it. Only the newest request of a
-// device decides what ends up on screen. Resolves to whether they were sent.
+// device decides what ends up on screen.
 async function apply({ getters, commit }, changes_by_uuid, send) {
     const sent = Object.entries(changes_by_uuid).flatMap(([uuid, changes]) => {
         const device = getters.find(uuid);
@@ -37,7 +37,7 @@ async function apply({ getters, commit }, changes_by_uuid, send) {
     });
 
     if (!sent.length) {
-        return false;
+        return;
     }
 
     try {
@@ -48,8 +48,6 @@ async function apply({ getters, commit }, changes_by_uuid, send) {
                 commit('put_state', { uuid, state: states[uuid] });
             }
         }
-
-        return true;
     } catch (error) {
         for (const { uuid, previous, is_latest } of sent) {
             if (is_latest()) {
@@ -61,8 +59,6 @@ async function apply({ getters, commit }, changes_by_uuid, send) {
             type: 'negative',
             message: error.response?.data?.message ?? `Couldn't update ${sent.map(({ name }) => name).join(', ')}.`,
         });
-
-        return false;
     } finally {
         for (const { uuid, is_latest } of sent) {
             if (is_latest()) {
@@ -174,34 +170,6 @@ export default {
         set_states(context, changes_by_uuid) {
             return apply(context, changes_by_uuid, async () => {
                 const { data } = await axios.patch(route('devices.states'), { devices: changes_by_uuid });
-
-                return Object.fromEntries(data.devices.map((device) => [device.uuid, device.state]));
-            });
-        },
-
-        // A scene's states, on the devices that can take them now: each takes
-        // the fields it has, and one that's offline is left as it is
-        activate_scene(context, scene) {
-            const changes_by_uuid = {};
-
-            for (const [uuid, state] of Object.entries(scene.states)) {
-                const device = context.getters.find(uuid);
-
-                if (!device?.is_online || device.is_passive) {
-                    continue;
-                }
-
-                const changes = Object.fromEntries(
-                    Object.entries(state).filter(([field]) => device.abilities.includes(field)),
-                );
-
-                if (Object.keys(changes).length) {
-                    changes_by_uuid[uuid] = changes;
-                }
-            }
-
-            return apply(context, changes_by_uuid, async () => {
-                const { data } = await axios.post(route('scenes.activate', scene.uuid));
 
                 return Object.fromEntries(data.devices.map((device) => [device.uuid, device.state]));
             });

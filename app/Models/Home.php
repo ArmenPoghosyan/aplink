@@ -88,12 +88,6 @@ class Home extends Model
 		return $this->hasMany(Automation::class);
 	}
 
-	/** @return HasMany */
-	public function scenes()
-	{
-		return $this->hasMany(Scene::class);
-	}
-
 	/** @return HasManyThrough */
 	public function devices()
 	{

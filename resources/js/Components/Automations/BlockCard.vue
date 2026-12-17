@@ -1,6 +1,7 @@
 <script setup>
 // The frame of a block on an automation's board: an icon in the block's colour
-// family, its title, and a button that removes it with its wires. It lights up
+// family, its title, the block's own small buttons (the actions slot), and a
+// button that removes it with its wires. It lights up
 // the moment the block acts, and while the block waits it counts down to when
 // it fires next.
 import { computed, inject } from 'vue';
@@ -79,6 +80,7 @@ const countdown = computed(() => {
                 <q-icon name="sym_r_timer" size="16px" />
                 {{ countdown }}
             </span>
+            <slot name="actions" />
             <q-btn
                 v-if="editable"
                 flat

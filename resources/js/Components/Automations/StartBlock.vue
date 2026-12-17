@@ -1,10 +1,14 @@
 <script setup>
 // A Start block on an automation's board: it fires each time the automation is
-// run by hand, with Run now, so a board can also be a job done on request
+// run by hand, with Run now, so a board can also be a job done on request. On a
+// scene's board, it fires each time the scene is set.
+import { inject } from 'vue';
 import BlockCard from '@/Components/Automations/BlockCard.vue';
 import BlockOutput from '@/Components/Automations/BlockOutput.vue';
 
 defineOptions({ inheritAttrs: false });
+
+const is_scene = inject('is_scene', false);
 
 defineProps({
     id: {
@@ -23,8 +27,17 @@ defineProps({
 </script>
 
 <template>
-    <BlockCard :id="id" title="Start" subtitle="When run by hand" icon="sym_r_play_arrow" tone="green" :selected="selected">
-        <div class="start__note">Fires each time Run now is pressed.</div>
+    <BlockCard
+        :id="id"
+        title="Start"
+        :subtitle="is_scene ? 'When the scene is set' : 'When run by hand'"
+        icon="sym_r_play_arrow"
+        tone="green"
+        :selected="selected"
+    >
+        <div class="start__note">
+            {{ is_scene ? 'Fires each time the scene is set: from the dashboard, Google Home or a Scene block.' : 'Fires each time Run now is pressed.' }}
+        </div>
 
         <BlockOutput handle="out" name="Then" when="each time" />
     </BlockCard>

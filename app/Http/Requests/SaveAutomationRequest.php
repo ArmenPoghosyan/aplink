@@ -9,13 +9,16 @@ use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
 
 /**
- * Creates an automation, or saves its board as it was left: the blocks with their
- * settings and places, the wires, the view and the grid snap (see Automation)
+ * Creates an automation or a scene, or saves its board as it was left: the blocks with
+ * their settings and places, the wires, the view and the grid snap (see Automation)
  */
 class SaveAutomationRequest extends FormRequest
 {
 	//* The kinds of blocks on a board. A group is an outline with a title around other blocks.
 	const BLOCK_TYPES = ['device', 'start', 'condition', 'switch', 'and', 'or', 'not', 'between', 'set_state', 'adjust', 'scene', 'every', 'at', 'sleep', 'loop', 'group'];
+
+	//* The blocks that set an automation off by the clock, which a scene, set only by hand, doesn't have
+	const CLOCK_TRIGGERS = ['every', 'at'];
 
 	/**
 	 * Determine if the user is authorized to make this request.
@@ -45,6 +48,8 @@ class SaveAutomationRequest extends FormRequest
 
 		return [
 			'name'					=> [$this->automation() ? 'sometimes' : 'required', 'string', 'max:255'],
+			//* An automation stays one, and a scene a scene
+			'is_scene'				=> $this->automation() ? 'prohibited' : 'sometimes|boolean',
 			'is_enabled'			=> 'sometimes|boolean',
 			'snap'					=> 'sometimes|boolean',
 
@@ -56,7 +61,7 @@ class SaveAutomationRequest extends FormRequest
 			'blocks'				=> 'sometimes|array|max:200',
 			'blocks.*'				=> 'array:id,type,position,data',
 			'blocks.*.id'			=> 'required|string|max:64|distinct',
-			'blocks.*.type'			=> ['required', Rule::in(self::BLOCK_TYPES)],
+			'blocks.*.type'			=> ['required', Rule::in($this->is_scene() ? array_diff(self::BLOCK_TYPES, self::CLOCK_TRIGGERS) : self::BLOCK_TYPES)],
 			'blocks.*.position'		=> 'required|array:x,y',
 			'blocks.*.position.x'	=> 'required|numeric',
 			'blocks.*.position.y'	=> 'required|numeric',
@@ -66,8 +71,8 @@ class SaveAutomationRequest extends FormRequest
 			//* has a device instead).
 			'blocks.*.data.device'	=> ['nullable', 'required_if:blocks.*.type,device', 'string', Rule::in($devices->keys())],
 			'blocks.*.data.devices'		=> 'nullable|array|max:50',
-			//* A Scene block sets one of the home's scenes, none until one is picked
-			'blocks.*.data.scene'		=> ['nullable', 'string', Rule::in($this->home()->scenes()->pluck('uuid'))],
+			//* A Scene block sets one of the home's scenes, none until one is picked, and a scene not itself
+			'blocks.*.data.scene'		=> ['nullable', 'string', Rule::in($this->scene_uuids())],
 			//* Whether a Loop repeats until its state holds, or on and on
 			'blocks.*.data.until'		=> 'nullable|boolean',
 			'blocks.*.data.operator'	=> ['nullable', Rule::in(Automation::OPERATORS)],
@@ -148,6 +153,29 @@ class SaveAutomationRequest extends FormRequest
 	public function automation(): ?Automation
 	{
 		return $this->route('automation');
+	}
+
+	/**
+	 * Check whether it's a scene that's being saved or created
+	 *
+	 * @return bool
+	 */
+	public function is_scene(): bool
+	{
+		return $this->automation()?->is_scene ?? $this->boolean('is_scene');
+	}
+
+	/**
+	 * Get the uuids of the scenes its Scene blocks can set: the home's, but itself
+	 *
+	 * @return Collection<int, string>
+	 */
+	private function scene_uuids(): Collection
+	{
+		return $this->home()->automations()
+			->where('is_scene', true)
+			->when($this->automation(), fn($query, Automation $automation) => $query->whereKeyNot($automation->id))
+			->pluck('uuid');
 	}
 
 	/**

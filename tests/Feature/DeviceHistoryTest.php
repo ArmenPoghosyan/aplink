@@ -100,7 +100,7 @@ class DeviceHistoryTest extends TestCase
             ->assertJsonCount(1, 'changes')
             ->assertJsonPath('changes.0.via', 'automation')
             ->assertJsonPath('changes.0.user', null)
-            ->assertJsonPath('changes.0.automation', ['uuid' => $automation->uuid, 'name' => 'Warm evening']);
+            ->assertJsonPath('changes.0.automation', ['uuid' => $automation->uuid, 'name' => 'Warm evening', 'is_scene' => false]);
 
         // The readings are kept, for the charts, as the device's own
         $this->assertSame(2, $this->sensor->state_changes()->where('via', 'device')->count());
@@ -177,6 +177,39 @@ class DeviceHistoryTest extends TestCase
         $this->actingAs($this->user('bob@example.com'))
             ->getJson(route('devices.history', $this->lamp))
             ->assertForbidden();
+    }
+
+    public function test_the_homes_activity_lists_its_devices_changes_newest_first_without_readings(): void
+    {
+        $this->sensor->save_states(['temperature' => 21]);
+        $this->lamp->save_states(['on_off' => true]);
+
+        $this->travel(1)->minutes();
+        $this->lamp->save_states(['brightness' => 40]);
+
+        // Another home's device isn't in it
+        $bob = $this->user('bob@example.com');
+        $heater = $this->device($this->board($bob, $this->home($bob, 'Elsewhere')), 'Heater', 1);
+        $heater->save_states(['on_off' => true]);
+
+        $this->actingAs($this->ann)
+            ->getJson(route('homes.activity', $this->flat))
+            ->assertOk()
+            ->assertJsonCount(2, 'changes')
+            ->assertJsonPath('changes.0.device', ['uuid' => $this->lamp->uuid, 'name' => 'Lamp'])
+            ->assertJsonPath('changes.0.field', 'brightness')
+            ->assertJsonPath('changes.0.via', 'device')
+            ->assertJsonPath('changes.1.field', 'on_off')
+            ->assertJsonPath('cursor', null);
+
+        // Someone outside the home doesn't see it
+        $this->actingAs($bob)
+            ->getJson(route('homes.activity', $this->flat))
+            ->assertForbidden();
+
+        $this->actingAs($this->ann)
+            ->get(route('activity.index'))
+            ->assertOk();
     }
 
     public function test_the_history_goes_back_as_far_as_it_is_kept(): void

@@ -92,6 +92,16 @@ class Ability extends Model
 	}
 
 	/**
+	 * Get the fields that are settings, like on or off and brightness: all but the readings
+	 *
+	 * @return array<int, string>
+	 */
+	public static function setting_fields(): array
+	{
+		return collect(config('device.abilities', []))->pluck('field')->diff(self::reading_fields())->values()->all();
+	}
+
+	/**
 	 * Get the ability value in the correct type representation
 	 *
 	 * @param string|int $field

@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Helpers\Consts;
-use App\Models\{Board, BoardChannel, Device, Home, Scene, User};
+use App\Models\{Automation, AutomationTimer, Board, BoardChannel, Device, Home, User};
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -19,6 +19,8 @@ class SceneTest extends TestCase
 
     private Home $flat;
 
+    private Device $sensor;
+
     private Device $lamp;
 
     private Device $fan;
@@ -27,175 +29,239 @@ class SceneTest extends TestCase
     {
         parent::setUp();
 
+        // As on the server: the automations come back from a cache that stores them as text
+        config(['cache.default' => 'database']);
+
         DB::table('abilities')->insertOrIgnore([
             ['id' => Consts::ABILITY_ON_OFF, 'field' => 'on_off'],
             ['id' => Consts::ABILITY_BRIGHTNESS, 'field' => 'brightness'],
+            ['id' => Consts::ABILITY_TEMPERATURE, 'field' => 'temperature'],
         ]);
 
         $this->ann = $this->user('ann@example.com');
         $this->flat = $this->home($this->ann, 'Flat');
         $board = $this->board($this->ann, $this->flat);
 
-        $this->lamp = $this->device($board, 'Lamp', 1);
+        $this->sensor = $this->device($board, 'Thermometer', 1, is_passive: true);
+        $this->sensor->abilities()->attach([Consts::ABILITY_TEMPERATURE]);
+
+        $this->lamp = $this->device($board, 'Lamp', 2);
         $this->lamp->abilities()->attach([Consts::ABILITY_ON_OFF, Consts::ABILITY_BRIGHTNESS]);
 
-        $this->fan = $this->device($board, 'Fan', 2);
+        $this->fan = $this->device($board, 'Fan', 3);
         $this->fan->abilities()->attach([Consts::ABILITY_ON_OFF]);
     }
 
-    public function test_an_owner_saves_a_scene_of_the_homes_devices_and_their_own_states(): void
+    public function test_an_owner_makes_a_scene_that_starts_with_a_start_block(): void
     {
-        $states = [
-            $this->lamp->uuid => ['on_off' => true, 'brightness' => 30],
-            $this->fan->uuid => ['on_off' => false],
-        ];
-
         $uuid = $this->actingAs($this->ann)
-            ->postJson(route('homes.scenes.store', $this->flat), ['name' => 'Movie night', 'states' => $states])
+            ->postJson(route('homes.automations.store', $this->flat), ['name' => 'Movie night', 'is_scene' => true])
             ->assertOk()
-            ->assertJsonPath('scene.name', 'Movie night')
-            ->assertJsonPath("scene.states.{$this->lamp->uuid}.brightness", 30)
-            ->json('scene.uuid');
+            ->assertJsonPath('automation.is_scene', true)
+            ->assertJsonPath('automation.blocks.0.type', 'start')
+            ->json('automation.uuid');
 
-        $scene = Scene::where('uuid', $uuid)->first();
-        $this->assertSame($states, $scene->states);
-
-        // /init has it for the dashboard
+        // An automation stays one, and a scene a scene
         $this->actingAs($this->ann)
-            ->getJson(route('init'))
-            ->assertJsonPath('scenes.0.uuid', $uuid)
-            ->assertJsonPath('scenes.0.home_uuid', $this->flat->uuid);
+            ->patchJson(route('automations.update', $uuid), ['is_scene' => false])
+            ->assertJsonValidationErrors('is_scene');
 
         $this->actingAs($this->ann)
-            ->patchJson(route('scenes.update', $scene), ['name' => 'Cinema'])
+            ->postJson(route('homes.automations.store', $this->flat), ['name' => 'Warm'])
             ->assertOk()
-            ->assertJsonPath('scene.name', 'Cinema')
-            ->assertJsonPath("scene.states.{$this->fan->uuid}.on_off", false);
+            ->assertJsonPath('automation.is_scene', false)
+            ->assertJsonPath('automation.blocks', []);
 
-        // A field the device lacks, or another home's device, isn't taken
-        $this->actingAs($this->ann)
-            ->patchJson(route('scenes.update', $scene), ['states' => [$this->fan->uuid => ['brightness' => 10]]])
-            ->assertUnprocessable();
-
-        $bob = $this->user('bob@example.com');
-        $elsewhere = $this->device($this->board($bob, $this->home($bob, 'Elsewhere')), 'Heater', 1);
-        $elsewhere->abilities()->attach([Consts::ABILITY_ON_OFF]);
-
-        $this->actingAs($this->ann)
-            ->patchJson(route('scenes.update', $scene), ['states' => [$elsewhere->uuid => ['on_off' => true]]])
-            ->assertUnprocessable();
-
-        $this->actingAs($this->ann)
-            ->deleteJson(route('scenes.destroy', $scene))
-            ->assertOk();
-
-        $this->assertModelMissing($scene);
-    }
-
-    public function test_a_guest_sets_a_scene_but_only_owners_change_it(): void
-    {
-        $scene = $this->movie_night();
-
+        // Only owners make them
         $guest = $this->user('guest@example.com');
         $this->flat->users()->attach($guest->id, ['is_owner' => false]);
 
         $this->actingAs($guest)
-            ->postJson(route('homes.scenes.store', $this->flat), ['name' => 'Mine', 'states' => [$this->fan->uuid => ['on_off' => true]]])
-            ->assertForbidden();
-
-        $this->actingAs($guest)
-            ->patchJson(route('scenes.update', $scene), ['name' => 'Mine'])
-            ->assertForbidden();
-
-        $this->actingAs($guest)
-            ->deleteJson(route('scenes.destroy', $scene))
-            ->assertForbidden();
-
-        // Both devices are on one board: one message
-        MQTT::shouldReceive('publish')->once();
-
-        $this->actingAs($guest)
-            ->postJson(route('scenes.activate', $scene))
-            ->assertOk()
-            ->assertJsonCount(2, 'devices');
-
-        $this->assertEquals(['on_off' => true, 'brightness' => 30], $this->lamp->fresh()->get_states()->all());
-        $this->assertFalse($this->fan->fresh()->get_states()['on_off']);
-
-        // The history says who
-        $this->assertDatabaseHas('device_state_changes', [
-            'device_id' => $this->lamp->id,
-            'field' => 'brightness',
-            'via' => 'app',
-            'user_id' => $guest->id,
-        ]);
-
-        // Someone outside the home can't
-        $bob = $this->user('bob@example.com');
-        $this->home($bob, 'Elsewhere');
-
-        $this->actingAs($bob)
-            ->postJson(route('scenes.activate', $scene))
+            ->postJson(route('homes.automations.store', $this->flat), ['name' => 'Mine', 'is_scene' => true])
             ->assertForbidden();
     }
 
-    public function test_a_scene_leaves_out_a_board_that_has_not_announced_itself(): void
+    public function test_setting_a_scene_runs_its_board_as_the_devices_are(): void
     {
-        $scene = $this->movie_night();
-        $this->fan->board->channel()->delete();
+        $scene = $this->scene('Evening', [
+            $this->block('start', 'start', []),
+            $this->block('thermometer', 'device', ['device' => $this->sensor->uuid]),
+            $this->block('warm', 'condition', ['operator' => '>', 'value' => 25]),
+            $this->block('lamp_dim', 'set_state', ['devices' => [$this->lamp->uuid], 'state' => ['on_off' => true, 'brightness' => 30]]),
+            $this->block('fan_on', 'set_state', ['devices' => [$this->fan->uuid], 'state' => ['on_off' => true]]),
+            $this->block('fan_off', 'set_state', ['devices' => [$this->fan->uuid], 'state' => ['on_off' => false]]),
+        ], [
+            ['start', 'out', 'lamp_dim'],
+            ['start', 'out', 'warm'],
+            ['thermometer', 'temperature', 'warm'],
+            ['warm', 'out', 'fan_on'],
+            ['warm', 'else', 'fan_off'],
+        ]);
+
+        // Anyone in the home sets it; all of the devices are on one board: one message each time
+        $guest = $this->user('guest@example.com');
+        $this->flat->users()->attach($guest->id, ['is_owner' => false]);
+
+        MQTT::shouldReceive('publish')->twice();
+
+        $this->sensor->save_states(['temperature' => 26]);
+
+        $this->actingAs($guest)
+            ->postJson(route('automations.run', $scene))
+            ->assertOk();
+
+        $this->assertEquals(['on_off' => true, 'brightness' => 30], $this->lamp->fresh()->get_states()->all());
+        $this->assertTrue($this->fan->fresh()->get_states()['on_off']);
+
+        $this->sensor->save_states(['temperature' => 20]);
+
+        $this->actingAs($guest)
+            ->postJson(route('automations.run', $scene))
+            ->assertOk();
+
+        $this->assertFalse($this->fan->fresh()->get_states()['on_off']);
+
+        // The history says which scene, and its runs who set it
+        $this->assertDatabaseHas('device_state_changes', ['device_id' => $this->fan->id, 'via' => 'automation', 'automation_id' => $scene->id]);
+
+        $this->actingAs($this->ann)
+            ->getJson(route('devices.history', $this->fan))
+            ->assertJsonPath('changes.0.automation.is_scene', true);
+
+        $this->actingAs($this->ann)
+            ->getJson(route('automations.runs', $scene))
+            ->assertJsonPath('runs.0.cause', 'run_now')
+            ->assertJsonPath('runs.0.user.name', 'guest');
+    }
+
+    public function test_a_scene_never_runs_for_a_change_or_the_clock(): void
+    {
+        $scene = $this->scene('Warm', [
+            $this->block('thermometer', 'device', ['device' => $this->sensor->uuid]),
+            $this->block('warm', 'condition', ['operator' => '>', 'value' => 25]),
+            $this->block('fan_on', 'set_state', ['devices' => [$this->fan->uuid], 'state' => ['on_off' => true]]),
+            $this->block('night', 'between', [
+                'from' => ['when' => 'time', 'time' => '22:00', 'offset' => 0],
+                'to' => ['when' => 'time', 'time' => '06:00', 'offset' => 0],
+                'days' => [1, 2, 3, 4, 5, 6, 7],
+            ]),
+        ], [
+            ['thermometer', 'temperature', 'warm'],
+            ['warm', 'out', 'fan_on'],
+        ]);
 
         MQTT::shouldReceive('publish')->never();
 
-        $this->actingAs($this->ann)
-            ->postJson(route('scenes.activate', $scene))
-            ->assertOk()
-            ->assertJsonCount(0, 'devices');
+        $this->sensor->save_states(['temperature' => 26]);
 
-        $this->assertEmpty($this->lamp->fresh()->get_states());
+        $this->assertEmpty($this->fan->fresh()->get_states());
+
+        // Its Between decides only when it's set: no timer for its window
+        $this->assertSame(0, AutomationTimer::where('automation_id', $scene->id)->count());
+
+        // Nothing sets it off by the clock
+        $this->actingAs($this->ann)->patchJson(route('automations.update', $scene), [
+            'blocks' => [
+                $this->block('tick', 'every', ['amount' => 5, 'unit' => 'minutes']),
+                $this->block('morning', 'at', ['when' => 'time', 'time' => '07:00', 'offset' => 0, 'days' => [1]]),
+            ],
+            'wires' => [],
+        ])->assertJsonValidationErrors(['blocks.0.type', 'blocks.1.type']);
     }
 
-    public function test_a_scene_block_sets_the_scene_when_it_is_reached(): void
+    public function test_a_scene_block_sets_a_scene(): void
     {
-        $scene = $this->movie_night();
+        $scene = $this->scene('Movie night', [
+            $this->block('start', 'start', []),
+            $this->block('dim', 'set_state', ['devices' => [$this->lamp->uuid], 'state' => ['on_off' => true, 'brightness' => 30]]),
+        ], [
+            ['start', 'out', 'dim'],
+        ]);
+
         $automation = $this->flat->automations()->create(['name' => 'Evening']);
 
-        $this->actingAs($this->ann)->patchJson(route('automations.update', $automation), [
-            'blocks' => [
-                ['id' => 'start', 'type' => 'start', 'position' => ['x' => 0, 'y' => 0], 'data' => []],
-                ['id' => 'cinema', 'type' => 'scene', 'position' => ['x' => 0, 'y' => 0], 'data' => ['scene' => $scene->uuid]],
-            ],
-            'wires' => [
-                ['id' => 'start-cinema', 'source' => 'start', 'sourceHandle' => 'out', 'target' => 'cinema', 'targetHandle' => 'in'],
-            ],
-        ])->assertOk();
+        $this->actingAs($this->ann)->patchJson(route('automations.update', $automation), $this->board_of([
+            $this->block('start', 'start', []),
+            $this->block('cinema', 'scene', ['scene' => $scene->uuid]),
+            $this->block('fan_on', 'set_state', ['devices' => [$this->fan->uuid], 'state' => ['on_off' => true]]),
+        ], [
+            ['start', 'out', 'cinema'],
+            ['cinema', 'out', 'fan_on'],
+        ]))->assertOk();
 
-        MQTT::shouldReceive('publish')->once();
+        // The scene's states, then the automation's own
+        MQTT::shouldReceive('publish')->twice();
 
         $this->actingAs($this->ann)
             ->postJson(route('automations.run', $automation))
             ->assertOk();
 
         $this->assertEquals(['on_off' => true, 'brightness' => 30], $this->lamp->fresh()->get_states()->all());
-        $this->assertDatabaseHas('device_state_changes', ['device_id' => $this->fan->id, 'via' => 'automation', 'automation_id' => $automation->id]);
+        $this->assertTrue($this->fan->fresh()->get_states()['on_off']);
 
-        // Only a scene of the home
+        $this->actingAs($this->ann)
+            ->getJson(route('automations.runs', $scene))
+            ->assertJsonPath('runs.0.cause', 'scene_block')
+            ->assertJsonPath('runs.0.user', null);
+
+        // Only a scene of the home, and a scene not itself
         $bob = $this->user('bob@example.com');
-        $other = $this->home($bob, 'Elsewhere')->scenes()->create(['name' => 'Theirs', 'states' => []]);
+        $theirs = $this->home($bob, 'Elsewhere')->automations()->create(['name' => 'Theirs', 'is_scene' => true]);
 
-        $this->actingAs($this->ann)->patchJson(route('automations.update', $automation), [
-            'blocks' => [
-                ['id' => 'cinema', 'type' => 'scene', 'position' => ['x' => 0, 'y' => 0], 'data' => ['scene' => $other->uuid]],
-            ],
-            'wires' => [],
-        ])->assertJsonValidationErrors('blocks.0.data.scene');
+        foreach ([[$automation, $theirs], [$scene, $scene], [$scene, $automation]] as [$board, $picked]) {
+            $this->actingAs($this->ann)
+                ->patchJson(route('automations.update', $board), $this->board_of([
+                    $this->block('cinema', 'scene', ['scene' => $picked->uuid]),
+                ], []))
+                ->assertJsonValidationErrors('blocks.0.data.scene');
+        }
+    }
+
+    public function test_scenes_that_set_each_other_stop(): void
+    {
+        $first = $this->flat->automations()->create(['name' => 'First', 'is_scene' => true]);
+        $second = $this->flat->automations()->create(['name' => 'Second', 'is_scene' => true]);
+
+        $first->update($this->board_of([
+            $this->block('start', 'start', []),
+            $this->block('other', 'scene', ['scene' => $second->uuid]),
+        ], [
+            ['start', 'out', 'other'],
+        ]));
+
+        $second->update($this->board_of([
+            $this->block('start', 'start', []),
+            $this->block('back', 'scene', ['scene' => $first->uuid]),
+            $this->block('lamp_on', 'set_state', ['devices' => [$this->lamp->uuid], 'state' => ['on_off' => true]]),
+        ], [
+            ['start', 'out', 'back'],
+            ['start', 'out', 'lamp_on'],
+        ]));
+
+        MQTT::shouldReceive('publish')->once();
+
+        $this->actingAs($this->ann)
+            ->postJson(route('automations.run', $first))
+            ->assertOk();
+
+        $this->assertTrue($this->lamp->fresh()->get_states()['on_off']);
     }
 
     public function test_google_home_lists_a_scene_and_sets_it(): void
     {
-        $scene = $this->movie_night();
+        $scene = $this->scene('Movie night', [
+            $this->block('start', 'start', []),
+            $this->block('dim', 'set_state', ['devices' => [$this->lamp->uuid], 'state' => ['on_off' => true, 'brightness' => 30]]),
+        ], [
+            ['start', 'out', 'dim'],
+        ]);
+
+        // An automation isn't a scene
+        $this->flat->automations()->create(['name' => 'Warm']);
+
         Passport::actingAs($this->ann);
 
-        $this->postJson('/cloud/google', $this->intent('action.devices.SYNC'))
+        $sync = $this->postJson('/cloud/google', $this->intent('action.devices.SYNC'))
             ->assertOk()
             ->assertJsonFragment([
                 'id' => $scene->uuid,
@@ -203,6 +269,8 @@ class SceneTest extends TestCase
                 'traits' => ['action.devices.traits.Scene'],
                 'attributes' => ['sceneReversible' => false],
             ]);
+
+        $this->assertCount(1, collect($sync->json('payload.devices'))->where('type', 'action.devices.types.SCENE'));
 
         $this->postJson('/cloud/google', $this->intent('action.devices.QUERY', ['devices' => [['id' => $scene->uuid]]]))
             ->assertOk()
@@ -219,19 +287,75 @@ class SceneTest extends TestCase
             ->assertJsonPath('payload.commands.0.status', 'SUCCESS');
 
         $this->assertTrue($this->lamp->fresh()->get_states()['on_off']);
-        $this->assertDatabaseHas('device_state_changes', ['device_id' => $this->lamp->id, 'via' => 'google', 'user_id' => $this->ann->id]);
     }
 
-    // Lamp on at 30%, fan off
-    private function movie_night(): Scene
+    public function test_saved_scenes_become_scene_boards_that_keep_their_uuid(): void
     {
-        return $this->flat->scenes()->create([
+        // The scenes as they were saved before they had boards
+        (require database_path('migrations/2026_12_17_150000_create_scenes_table.php'))->up();
+
+        $uuid = (string) Str::uuid();
+        DB::table('scenes')->insert([
+            'uuid' => $uuid,
+            'home_id' => $this->flat->id,
             'name' => 'Movie night',
-            'states' => [
-                $this->lamp->uuid => ['on_off' => true, 'brightness' => 30],
+            'states' => json_encode([
+                $this->lamp->uuid => ['on_off' => false],
                 $this->fan->uuid => ['on_off' => false],
-            ],
+                $this->sensor->uuid => ['temperature' => 1],
+            ]),
+            'created_at' => now(),
+            'updated_at' => now(),
         ]);
+
+        (require database_path('migrations/2026_12_18_120100_move_scenes_to_automations.php'))->up();
+
+        $scene = Automation::where('uuid', $uuid)->firstOrFail();
+
+        $this->assertTrue($scene->is_scene);
+        $this->assertSame('Movie night', $scene->name);
+        $this->assertSame(['start', 'set_state', 'set_state'], array_column($scene->blocks, 'type'));
+        // The devices that share their states share a block
+        $this->assertSame([$this->lamp->uuid, $this->fan->uuid], $scene->blocks[1]['data']['devices']);
+        $this->assertSame(['start', 'set_state-0'], [$scene->wires[0]['source'], $scene->wires[0]['target']]);
+
+        MQTT::shouldReceive('publish')->once();
+
+        $this->actingAs($this->ann)
+            ->postJson(route('automations.run', $scene))
+            ->assertOk();
+
+        $this->assertFalse($this->fan->fresh()->get_states()['on_off']);
+    }
+
+    // A scene of the flat, with its board
+    private function scene(string $name, array $blocks, array $wires): Automation
+    {
+        $scene = $this->flat->automations()->create(['name' => $name, 'is_scene' => true]);
+
+        $this->actingAs($this->ann)->patchJson(route('automations.update', $scene), $this->board_of($blocks, $wires))->assertOk();
+
+        return $scene->fresh();
+    }
+
+    private function block(string $id, string $type, array $data): array
+    {
+        return ['id' => $id, 'type' => $type, 'position' => ['x' => 0, 'y' => 0], 'data' => $data];
+    }
+
+    // Wires as [source, its output, target]
+    private function board_of(array $blocks, array $wires): array
+    {
+        return [
+            'blocks' => $blocks,
+            'wires' => array_map(fn(array $wire) => [
+                'id' => implode('-', $wire),
+                'source' => $wire[0],
+                'sourceHandle' => $wire[1],
+                'target' => $wire[2],
+                'targetHandle' => 'in',
+            ], $wires),
+        ];
     }
 
     private function intent(string $intent, array $payload = []): array
@@ -279,14 +403,14 @@ class SceneTest extends TestCase
         return $board;
     }
 
-    private function device(Board $board, string $name, int $internal_id): Device
+    private function device(Board $board, string $name, int $internal_id, bool $is_passive = false): Device
     {
         return Device::create([
             'uuid' => (string) Str::uuid(),
             'board_id' => $board->id,
             'internal_id' => $internal_id,
             'name' => $name,
-            'is_passive' => false,
+            'is_passive' => $is_passive,
             'is_reportable' => true,
             'type' => 1,
         ]);

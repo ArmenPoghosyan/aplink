@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Helpers\{ChangedBy, Consts};
-use App\Models\{Ability, Device, Scene};
+use App\Models\{Ability, Automation, Device};
 use Illuminate\Http\{JsonResponse, Request};
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Validator;
@@ -116,7 +116,7 @@ class GoogleCloudController extends Controller
 		;
 
 		//* Each scene of the user's homes is one more device, that only turns on
-		$scenes = $this->scenes()->map(fn(Scene $scene) => [
+		$scenes = $this->scenes()->map(fn(Automation $scene) => [
 			'id'							=> $scene->uuid,
 			'type'							=> 'action.devices.types.SCENE',
 			'traits'						=> ['action.devices.traits.Scene'],
@@ -200,11 +200,11 @@ class GoogleCloudController extends Controller
 	/**
 	 * Set a scene, when it's asked to
 	 *
-	 * @param Scene $scene
+	 * @param Automation $scene
 	 * @param array $executions
 	 * @return array
 	 */
-	private function execute_scene(Scene $scene, array $executions): array
+	private function execute_scene(Automation $scene, array $executions): array
 	{
 		$activates = collect($executions)->contains(
 			fn($execution) => ($execution['command'] ?? null) === 'action.devices.commands.ActivateScene'
@@ -216,12 +216,8 @@ class GoogleCloudController extends Controller
 			return ['status' => 'ERROR', 'errorCode' => 'functionNotSupported'];
 		}
 
-		try {
-			$scene->activate(ChangedBy::google(auth_user()));
-		} catch (\Throwable $th) {
-			report($th);
-			return ['status' => 'ERROR', 'errorCode' => 'transientError'];
-		}
+		//* A board that can't be reached is reported, and doesn't stop the others
+		$scene->run_now(auth_user());
 
 		return ['status' => 'SUCCESS'];
 	}
@@ -230,7 +226,7 @@ class GoogleCloudController extends Controller
 	 * Get the scenes of the user's homes, keyed by uuid
 	 *
 	 * @param Collection<int, string>|null $uuids only these; all of them when null
-	 * @return Collection<string, Scene>
+	 * @return Collection<string, Automation>
 	 */
 	private function scenes(?Collection $uuids = null): Collection
 	{
@@ -238,7 +234,8 @@ class GoogleCloudController extends Controller
 			return collect();
 		}
 
-		return Scene::whereIn('home_id', auth_user()->homes()->pluck('homes.id'))
+		return Automation::where('is_scene', true)
+			->whereIn('home_id', auth_user()->homes()->pluck('homes.id'))
 			->when($uuids !== null, fn($query) => $query->whereIn('uuid', $uuids))
 			->orderBy('name')
 			->get()

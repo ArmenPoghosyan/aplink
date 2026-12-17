@@ -242,40 +242,6 @@ class Device extends Model
 	}
 
 	/**
-	 * Set states on some of the home's devices and push them to their boards
-	 *
-	 * Devices that aren't in the home or are passive are left out, and so are boards
-	 * that haven't announced themselves with /iam, and fields a device doesn't have.
-	 *
-	 * @param int $home_id
-	 * @param array<string, array<string, mixed>> $states each device's changes, keyed by its uuid
-	 * @param ChangedBy $by
-	 * @return Collection<int, Device> the devices that were set
-	 * @throws \Throwable when the broker can't be reached
-	 */
-	public static function set_home_states(int $home_id, array $states, ChangedBy $by): Collection
-	{
-		$devices = self::inHome($home_id)
-			->whereIn('uuid', array_keys($states))
-			->where('is_passive', false)
-			->with('abilities', 'states', 'board.channel')
-			->get()
-			->filter(fn(Device $device) => $device->board->channel);
-
-		$states = $devices->mapWithKeys(function (Device $device) use ($states) {
-			$fields = $device->abilities->map(fn(Ability $ability) => Ability::get_ability_field($ability->id));
-
-			return [$device->uuid => array_intersect_key($states[$device->uuid], $fields->flip()->all())];
-		})->filter();
-
-		$devices = $devices->filter(fn(Device $device) => $states->has($device->uuid))->values();
-
-		self::push_states($devices, $states->all(), $by);
-
-		return $devices;
-	}
-
-	/**
 	 * Save the state fields of a command, without pushing them to the board
 	 *
 	 * Setting a color also ends the running effect: the light shows the color itself.

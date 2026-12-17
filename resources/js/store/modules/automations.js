@@ -1,5 +1,6 @@
-// The automations of the user's homes, each with its board as it was left:
-// blocks, wires, view and grid snap, and when its waiting blocks fire next
+// The automations and the scenes of the user's homes, each with its board as
+// it was left: blocks, wires, view and grid snap, and when its waiting blocks
+// fire next. A scene is a board set only by hand (is_scene).
 import axios from 'axios';
 
 const by_name = (a, b) => a.name.localeCompare(b.name);
@@ -14,7 +15,11 @@ export default {
     getters: {
         find: (state) => (uuid) => state.automations.find((automation) => automation.uuid === uuid) ?? null,
 
-        in_home: (state) => (home_uuid) => state.automations.filter((automation) => automation.home_uuid === home_uuid),
+        in_home: (state) => (home_uuid) =>
+            state.automations.filter((automation) => automation.home_uuid === home_uuid && !automation.is_scene),
+
+        scenes_in_home: (state) => (home_uuid) =>
+            state.automations.filter((automation) => automation.home_uuid === home_uuid && automation.is_scene),
     },
 
     mutations: {
@@ -50,9 +55,9 @@ export default {
     },
 
     actions: {
-        // Resolves to the new automation, with an empty board
-        async create({ commit }, { home_uuid, name }) {
-            const { data } = await axios.post(route('homes.automations.store', home_uuid), { name });
+        // Resolves to the new automation, with an empty board, or the new scene, with a Start block
+        async create({ commit }, { home_uuid, name, is_scene = false }) {
+            const { data } = await axios.post(route('homes.automations.store', home_uuid), { name, is_scene });
 
             commit('put', data.automation);
 
@@ -66,7 +71,7 @@ export default {
             commit('put', data.automation);
         },
 
-        // Runs it by hand, as the devices are now: its Start blocks fire too
+        // Runs it by hand, or sets the scene, as the devices are now: its Start blocks fire too
         async run(_, uuid) {
             await axios.post(route('automations.run', uuid));
         },

@@ -55,6 +55,12 @@ const nav_items = computed(() =>
             routes: ['automations.index', 'automations.edit'],
         },
         current_home.value && {
+            label: 'Activity',
+            icon: 'sym_r_history',
+            url: route('activity.index'),
+            routes: ['activity.index'],
+        },
+        current_home.value && {
             label: 'Boards',
             icon: 'sym_r_developer_board',
             url: route('boards.index'),
@@ -66,9 +72,13 @@ const nav_items = computed(() =>
             url: route('homes.edit', current_home.value.uuid),
             routes: ['homes.edit'],
         },
-        { label: 'Profile', icon: 'sym_r_person', url: route('profile.edit'), routes: ['profile.edit'] },
+        // Phones reach it through the menu in the header, to keep their bar to five
+        { label: 'Profile', icon: 'sym_r_person', url: route('profile.edit'), routes: ['profile.edit'], in_bar: false },
     ].filter(Boolean),
 );
+
+// The phones' bar: up to five
+const bar_items = computed(() => nav_items.value.filter((item) => item.in_bar !== false));
 
 const is_active = (item) => item.routes.some((name) => route().current(name));
 
@@ -128,7 +138,7 @@ const prefetch = (item) => {
         <q-footer v-if="is_compact" class="app-nav-bar">
             <nav class="row no-wrap" aria-label="Main">
                 <a
-                    v-for="item in nav_items"
+                    v-for="item in bar_items"
                     :key="item.label"
                     class="nav-item col"
                     :class="{ 'nav-item--active': is_active(item) }"

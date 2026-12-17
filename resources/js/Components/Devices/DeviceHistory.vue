@@ -1,13 +1,13 @@
 <script setup>
 // What happened to a device, newest first: each change of its state, when it
-// was made and who made it (someone in the app, through Google Home or an
-// assistant, an automation, or the device itself). Changes made together are
-// one entry. Readings, like a temperature, aren't listed.
+// was made and who made it (see use_history). Readings, like a temperature,
+// aren't listed.
 import { computed, onMounted, ref, watch } from 'vue';
 import { useQuasar } from 'quasar';
 import { useStore } from 'vuex';
-import { int_to_hex, value_text } from '@/composables/use_devices';
-import { clock_text, day_text } from '@/composables/use_time';
+import { int_to_hex } from '@/composables/use_devices';
+import { VIA_ICONS, change_text, history_days, is_color, who_text } from '@/composables/use_history';
+import { clock_text } from '@/composables/use_time';
 
 const props = defineProps({
     device: {
@@ -43,77 +43,8 @@ onMounted(() => load('fetch'));
 // A change made elsewhere while it's open shows up at the top
 watch(() => props.device.state, () => load('fetch'), { deep: true });
 
-const made_together = (a, b) =>
-    a.at === b.at && a.via === b.via && a.user?.uuid === b.user?.uuid && a.automation?.uuid === b.automation?.uuid;
-
-// [{ day, entries: [{ key, at, via, user, automation, changes }] }], newest first
-const days = computed(() => {
-    const result = [];
-
-    (history.value?.changes ?? []).forEach((change, index) => {
-        const day = day_text(change.at);
-
-        if (result.at(-1)?.day !== day) {
-            result.push({ day, entries: [] });
-        }
-
-        const entries = result.at(-1).entries;
-        const last = entries.at(-1);
-
-        if (last && made_together(last, change)) {
-            last.changes.push(change);
-        } else {
-            entries.push({ ...change, key: index, changes: [change] });
-        }
-    });
-
-    return result;
-});
-
-const ability_of = (field) => (abilities.value[field] ? { field, ...abilities.value[field] } : null);
-
-const is_color = (change) => ability_of(change.field)?.control?.type === 'color';
-
-// e.g. "Turned on", "Brightness 40%", "Effect Rainbow"
-const change_text = (change) => {
-    const ability = ability_of(change.field);
-
-    if (!ability?.control) {
-        return `${change.field} ${change.value}`;
-    }
-
-    if (ability.control.type === 'toggle') {
-        return change.value ? 'Turned on' : 'Turned off';
-    }
-
-    return `${ability.control.label} ${value_text(props.device, ability, change.value)}`;
-};
-
-const VIA_ICONS = {
-    app: 'sym_r_person',
-    google: 'sym_r_home',
-    assistant: 'sym_r_smart_toy',
-    automation: 'sym_r_account_tree',
-    device: 'sym_r_touch_app',
-};
-
-// e.g. "You", "Ann, through Google Home", "Automation “Warm evening”"
-const who_text = (entry) => {
-    const person = !entry.user ? 'Someone who has left' : entry.user.uuid === my_uuid.value ? 'You' : entry.user.name;
-
-    switch (entry.via) {
-        case 'app':
-            return person;
-        case 'google':
-            return `${person}, through Google Home`;
-        case 'assistant':
-            return `${person}, through an assistant`;
-        case 'automation':
-            return entry.automation ? `Automation “${entry.automation.name}”` : 'An automation that was deleted';
-        default:
-            return 'The device itself';
-    }
-};
+// [{ day, entries }], newest first
+const days = computed(() => history_days(history.value?.changes ?? []));
 </script>
 
 <template>
@@ -142,14 +73,14 @@ const who_text = (entry) => {
                             <div class="history__what">
                                 <span v-for="change in entry.changes" :key="change.field" class="history__change">
                                     <span
-                                        v-if="is_color(change)"
+                                        v-if="is_color(abilities, change)"
                                         class="history__swatch"
                                         :style="{ background: int_to_hex(change.value) }"
                                     />
-                                    {{ change_text(change) }}
+                                    {{ change_text(device, abilities, change) }}
                                 </span>
                             </div>
-                            <div class="history__who ellipsis">{{ who_text(entry) }}</div>
+                            <div class="history__who ellipsis">{{ who_text(entry, my_uuid) }}</div>
                         </div>
 
                         <time class="history__time" :datetime="entry.at">{{ clock_text(entry.at) }}</time>

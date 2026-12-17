@@ -138,7 +138,7 @@ class DeviceController extends Controller
 
 		$page = $device->state_changes()
 			->whereNotIn('field', Ability::reading_fields())
-			->with('user:id,uuid,name', 'automation:id,uuid,name')
+			->with('user:id,uuid,name', 'automation:id,uuid,name,is_scene')
 			->orderByDesc('created_at')
 			->orderByDesc('id')
 			->cursorPaginate(self::HISTORY_PAGE);

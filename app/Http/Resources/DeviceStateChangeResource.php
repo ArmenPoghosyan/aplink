@@ -23,13 +23,15 @@ class DeviceStateChangeResource extends JsonResource
 	public function toArray(Request $request): array
 	{
 		return [
+			//* In a home's activity, which device changed
+			'device'		=> $this->whenLoaded('device', fn() => $this->device->only('uuid', 'name')),
 			'field'			=> $this->field,
 			'value'			=> Ability::convert_type($this->field, $this->value),
 			'via'			=> $this->via,
 
 			//* Null once the person or the automation is gone
 			'user'			=> $this->user?->only('uuid', 'name'),
-			'automation'	=> $this->automation?->only('uuid', 'name'),
+			'automation'	=> $this->automation?->only('uuid', 'name', 'is_scene'),
 
 			'at'			=> $this->created_at->toIso8601String(),
 		];

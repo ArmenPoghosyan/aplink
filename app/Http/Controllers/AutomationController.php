@@ -15,6 +15,9 @@ class AutomationController extends Controller
 	//* How many runs of an automation's history one request gets
 	private const RUNS_PAGE = 30;
 
+	//* What a new scene's board starts with: what fires when it's set, in its top left corner
+	private const SCENE_START = ['id' => 'start', 'type' => 'start', 'position' => ['x' => 24, 'y' => 24], 'data' => []];
+
 	/**
 	 * Show the automations of the home on show
 	 *
@@ -43,7 +46,7 @@ class AutomationController extends Controller
 	}
 
 	/**
-	 * Create an automation with an empty board
+	 * Create an automation with an empty board, or a scene with a Start block to build it from
 	 *
 	 * @param SaveAutomationRequest $request
 	 * @param Home $home
@@ -51,7 +54,10 @@ class AutomationController extends Controller
 	 */
 	public function store(SaveAutomationRequest $request, Home $home): JsonResponse
 	{
-		$automation = $home->automations()->create($request->safe()->only('name'));
+		$automation = $home->automations()->create([
+			...$request->safe()->only('name', 'is_scene'),
+			'blocks'	=> $request->is_scene() ? [self::SCENE_START] : [],
+		]);
 
 		broadcast(new DataChanged($home->broadcast_channel()))->toOthers();
 

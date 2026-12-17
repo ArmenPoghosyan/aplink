@@ -137,8 +137,13 @@ const cause_of = (run) => {
         case 'run_now': {
             const person = !run.user ? 'someone who has left' : run.user.uuid === my_uuid.value ? 'you' : run.user.name;
 
-            return { icon: 'sym_r_play_arrow', text: `Run now by ${person}` };
+            return props.automation.is_scene
+                ? { icon: 'sym_r_auto_awesome', text: `Set by ${person}` }
+                : { icon: 'sym_r_play_arrow', text: `Run now by ${person}` };
         }
+
+        case 'scene_block':
+            return { icon: 'sym_r_auto_awesome', text: 'Set by a Scene block' };
 
         default:
             return { icon: 'sym_r_save', text: 'The board was saved' };

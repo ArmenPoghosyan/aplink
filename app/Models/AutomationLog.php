@@ -20,6 +20,8 @@ class AutomationLog extends Model
 	public const CAUSE_TIMER	= 'timer';
 	public const CAUSE_SAVED	= 'saved';
 	public const CAUSE_RUN_NOW	= 'run_now';
+	//* A scene set by another automation's or scene's Scene block
+	public const CAUSE_SCENE_BLOCK	= 'scene_block';
 
 	//* How long the run history goes back
 	public const KEPT_DAYS = 30;

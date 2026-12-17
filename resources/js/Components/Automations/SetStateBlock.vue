@@ -3,7 +3,8 @@
 // into it, then fires on. Each device takes the states it has. It starts with
 // none: Add a state lists those any of them has (on or off, brightness, colour,
 // effect...), and each one added is a row with the value it's set to. Current
-// state fills in all of them as the devices are now, to set them back so later.
+// state, the camera in its header, fills in all of them as the devices are now,
+// to set them back so later.
 import { computed, inject } from 'vue';
 import { Handle, Position, useVueFlow } from '@vue-flow/core';
 import { useStore } from 'vuex';
@@ -107,6 +108,21 @@ const remove_state = (ability) => {
 
 <template>
     <BlockCard :id="id" title="Set State" :subtitle="subtitle" icon="sym_r_bolt" tone="blue" :selected="selected">
+        <template v-if="editable && states.length" #actions>
+            <q-btn
+                class="nodrag"
+                flat
+                round
+                dense
+                size="sm"
+                icon="sym_r_photo_camera"
+                aria-label="Current state"
+                @click="fill_current"
+            >
+                <q-tooltip>Current state: fill in every state as the devices are now</q-tooltip>
+            </q-btn>
+        </template>
+
         <Handle id="in" type="target" :position="Position.Left" />
 
         <div class="set-state">
@@ -140,8 +156,8 @@ const remove_state = (ability) => {
             </div>
         </div>
 
-        <div v-if="editable && states.length" class="set-state__add">
-            <q-btn v-if="addable.length" class="nodrag" flat rounded dense no-caps icon="sym_r_add" label="Add a state">
+        <div v-if="editable && addable.length" class="set-state__add">
+            <q-btn class="nodrag" flat rounded dense no-caps icon="sym_r_add" label="Add a state">
                 <q-menu anchor="bottom left" self="top left">
                     <q-list dense>
                         <q-item
@@ -155,10 +171,6 @@ const remove_state = (ability) => {
                         </q-item>
                     </q-list>
                 </q-menu>
-            </q-btn>
-
-            <q-btn class="nodrag" flat rounded dense no-caps icon="sym_r_photo_camera" label="Current state" @click="fill_current">
-                <q-tooltip>Fill in every state as the devices are now</q-tooltip>
             </q-btn>
         </div>
 

@@ -8,7 +8,8 @@
 // and moving a group moves the blocks inside it. Changes can be undone and
 // redone, and picked blocks copied and pasted, also into another board. While
 // it's open it shows the automation at work: what acts lights up, and what
-// waits counts down.
+// waits counts down. A scene's board is the same, set by hand only: it has no
+// On switch and no blocks that go by the clock, and Run now sets it.
 import { computed, markRaw, onBeforeUnmount, onMounted, provide, reactive, ref, toRef, watch } from 'vue';
 import { Panel, VueFlow, isMacOs, useVueFlow } from '@vue-flow/core';
 import { Background } from '@vue-flow/background';
@@ -54,11 +55,20 @@ const props = defineProps({
 const $q = useQuasar();
 const store = useStore();
 
+// Set only by hand, a scene has no On switch, and no Every or At blocks
+const is_scene = props.automation.is_scene;
+const CLOCK_TRIGGERS = ['every', 'at'];
+
 provide('editable', toRef(props, 'editable'));
 provide(
     'home_uuid',
     computed(() => props.automation.home_uuid),
 );
+provide(
+    'automation_uuid',
+    computed(() => props.automation.uuid),
+);
+provide('is_scene', props.automation.is_scene);
 
 // The automation at work, as the server tells the open board: the blocks that act
 // and the outputs a run goes along light up for a moment, and the blocks that
@@ -159,6 +169,11 @@ const block_menus = [
         ],
     },
 ];
+// A scene's menus have no blocks that go by the clock
+const menus = is_scene
+    ? block_menus.map((menu) => ({ ...menu, blocks: menu.blocks.filter((block) => !CLOCK_TRIGGERS.includes(block.type)) }))
+    : block_menus;
+
 const edge_types = { wire: markRaw(BoardWire) };
 
 const {
@@ -362,7 +377,11 @@ const run_now_hint = computed(() => {
         return 'Turn it on to run it';
     }
 
-    return status.value === 'saved' ? 'Do what holds now, and fire the Start blocks' : 'Saving…';
+    if (status.value !== 'saved') {
+        return 'Saving…';
+    }
+
+    return is_scene ? 'Set the scene, as the devices are now' : 'Do what holds now, and fire the Start blocks';
 });
 
 async function run_now() {
@@ -370,7 +389,11 @@ async function run_now() {
 
     try {
         await store.dispatch('automations/run', props.automation.uuid);
-        $q.notify({ message: `${props.automation.name} ran.`, icon: 'sym_r_play_arrow' });
+        $q.notify(
+            is_scene
+                ? { message: `${props.automation.name} is set.`, icon: 'sym_r_auto_awesome' }
+                : { message: `${props.automation.name} ran.`, icon: 'sym_r_play_arrow' },
+        );
     } catch (error) {
         $q.notify({ type: 'negative', message: error.response?.data?.message ?? "Couldn't run it. Try again." });
     } finally {
@@ -543,7 +566,11 @@ function paste_copied() {
     const pasted = pasted_blocks({
         at: next_spot(),
         devices: devices.value,
-        scenes: store.getters['scenes/in_home'](props.automation.home_uuid).map((scene) => scene.uuid),
+        // A scene doesn't set itself
+        scenes: store.getters['automations/scenes_in_home'](props.automation.home_uuid)
+            .map((scene) => scene.uuid)
+            .filter((uuid) => uuid !== props.automation.uuid),
+        left_out_types: is_scene ? CLOCK_TRIGGERS : [],
     });
 
     if (!pasted) {
@@ -559,7 +586,7 @@ function paste_copied() {
     if (pasted.left_out) {
         const blocks = `${pasted.left_out} block${pasted.left_out === 1 ? '' : 's'}`;
 
-        $q.notify({ message: `${blocks} left out: ${pasted.left_out === 1 ? 'its device isn’t' : 'their devices aren’t'} in this home.` });
+        $q.notify({ message: `${blocks} left out: ${pasted.left_out === 1 ? 'it can’t' : 'they can’t'} go on this board.` });
     }
 
     return true;
@@ -635,8 +662,8 @@ function add_group() {
                 flat
                 round
                 icon="sym_r_arrow_back"
-                aria-label="Back to automations"
-                v-bind="link_to(route('automations.index'))"
+                :aria-label="is_scene ? 'Back to the devices' : 'Back to automations'"
+                v-bind="link_to(is_scene ? route('homes.show', automation.home_uuid) : route('automations.index'))"
             />
 
             <q-input
@@ -645,7 +672,7 @@ function add_group() {
                 borderless
                 dense
                 maxlength="255"
-                aria-label="Automation name"
+                :aria-label="is_scene ? 'Scene name' : 'Automation name'"
                 :readonly="!editable"
             />
 
@@ -659,8 +686,8 @@ function add_group() {
                 rounded
                 no-caps
                 class="btn-tonal"
-                icon="sym_r_play_arrow"
-                label="Run now"
+                :icon="is_scene ? 'sym_r_auto_awesome' : 'sym_r_play_arrow'"
+                :label="is_scene ? 'Set now' : 'Run now'"
                 :disable="!is_enabled || status !== 'saved'"
                 :loading="running"
                 @click="run_now"
@@ -668,7 +695,7 @@ function add_group() {
                 <q-tooltip>{{ run_now_hint }}</q-tooltip>
             </q-btn>
 
-            <div class="automation-toolbar__switch">
+            <div v-if="!is_scene" class="automation-toolbar__switch">
                 <span>{{ is_enabled ? 'On' : 'Off' }}</span>
                 <MdSwitch v-model="is_enabled" label="Automation on" :disabled="!editable" />
             </div>
@@ -704,7 +731,7 @@ function add_group() {
                     </q-menu>
                 </q-btn>
                 <q-btn
-                    v-for="menu in block_menus"
+                    v-for="menu in menus"
                     :key="menu.label"
                     unelevated
                     rounded
@@ -824,11 +851,15 @@ function add_group() {
                 <q-icon name="sym_r_account_tree" size="40px" />
                 <div class="md-title q-mt-md">An empty board</div>
                 <div class="text-body1 text-muted q-mt-sm">
-                    <template v-if="editable">
+                    <template v-if="editable && is_scene">
+                        Add a Start block and a Set State, and wire the Start into the Set State. Start fires each time the
+                        scene is set.
+                    </template>
+                    <template v-else-if="editable">
                         Add a device, a condition and a Set State, then wire the device's state into the condition and the
                         condition into the Set State.
                     </template>
-                    <template v-else>Nothing has been added to this automation yet.</template>
+                    <template v-else>Nothing has been added to this {{ is_scene ? 'scene' : 'automation' }} yet.</template>
                 </div>
             </div>
         </div>
