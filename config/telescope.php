@@ -125,6 +125,7 @@ return [
     'ignore_commands' => [
         'mqtt:listen',
         'reverb:start',
+        'automations:timers',
     ],
 
     /*

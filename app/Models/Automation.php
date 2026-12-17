@@ -2,23 +2,26 @@
 
 namespace App\Models;
 
+use App\Services\AutomationRun;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\{BelongsTo, HasMany};
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 
 /**
- * Blocks on a board, wired together. A Device block gives each state of a device, a
- * Condition block compares the state wired to it with a value. The moment that turns
- * true, the Set State blocks wired to the condition's "then" output set their device's
- * states; the moment it turns false, those wired to its "else" output.
+ * Blocks on a board, wired together, that set devices' states. What the blocks do,
+ * and how a change, a tick or the end of a wait passes along the wires, is in
+ * AutomationRun.
  *
  * Groups only outline blocks on the board, with a title and a description.
  *
  * Blocks: [{id, type: "device", position: {x, y}, data: {device: <uuid>}},
  *          {id, type: "condition", position, data: {operator: ">", value: 25}},
+ *          {id, type: "and" or "or", position, data: {}},
  *          {id, type: "set_state", position, data: {device: <uuid>, state: {on: true}}},
+ *          {id, type: "every" or "sleep", position, data: {amount: 5, unit: "minutes"}},
  *          {id, type: "group", position, data: {title, description, width, height}}]
  * Wires: [{id, source: <block id>, sourceHandle: <state field>, "out" (then) or "else", target: <block id>, targetHandle: "in"}]
  */
@@ -28,6 +31,9 @@ class Automation extends Model
 
 	//* What a Condition block can compare with
 	const OPERATORS = ['=', '!=', '>', '<', '>=', '<='];
+
+	//* What an Every or a Sleep block counts in, in seconds
+	const UNITS = ['seconds' => 1, 'minutes' => 60, 'hours' => 3600];
 
 	//* How many automations can set each other off in a row: one that switches a light on
 	//* can set off another, but two that keep switching each other stop here
@@ -79,7 +85,14 @@ class Automation extends Model
 
 	protected static function booted(): void
 	{
-		static::saved(fn(Automation $automation) => Cache::forget(self::cache_key($automation->home_id)));
+		static::saved(function (Automation $automation) {
+			Cache::forget(self::cache_key($automation->home_id));
+
+			if ($automation->wasRecentlyCreated || $automation->wasChanged(['blocks', 'is_enabled'])) {
+				$automation->set_timers();
+			}
+		});
+
 		static::deleted(fn(Automation $automation) => Cache::forget(self::cache_key($automation->home_id)));
 	}
 
@@ -87,6 +100,12 @@ class Automation extends Model
 	public function home()
 	{
 		return $this->belongsTo(Home::class);
+	}
+
+	/** @return HasMany */
+	public function timers()
+	{
+		return $this->hasMany(AutomationTimer::class);
 	}
 
 	/**
@@ -119,10 +138,6 @@ class Automation extends Model
 	/**
 	 * Run the automation for a change of the device's state
 	 *
-	 * Each condition that the change turns true has the Set State blocks of its "then"
-	 * output set their device's states, and each one it turns false those of its "else"
-	 * output. A board that can't be reached doesn't stop the change itself.
-	 *
 	 * @param Device $device
 	 * @param Collection<string, mixed> $before the device's states before the change
 	 * @param Collection<string, mixed> $changed the fields that were saved, e.g. ['temperature' => 26.5]
@@ -130,21 +145,109 @@ class Automation extends Model
 	 */
 	public function run(Device $device, Collection $before, Collection $changed): void
 	{
-		$states = $this->states_to_set($device, $before, $changed);
+		(new AutomationRun($this))->after_change($device, $before, $changed);
+	}
 
-		if (!$states) {
-			return;
-		}
+	/**
+	 * Run the automation from a block that fires on its own: an Every block's tick, or a Sleep's end
+	 *
+	 * @param string $block_id
+	 * @return void
+	 */
+	public function fire(string $block_id): void
+	{
+		(new AutomationRun($this))->from($block_id);
+	}
 
+	/**
+	 * Set the devices' states and push them to their boards
+	 *
+	 * Only the home's devices that can be commanded and are online are set, and only
+	 * with the states they still have. The automations that read them run in turn.
+	 * A board that can't be reached doesn't stop what set the automation off.
+	 *
+	 * @param array<string, array<string, mixed>> $states each device's states, keyed by its uuid
+	 * @return void
+	 */
+	public function set_states(array $states): void
+	{
 		self::$depth++;
 
 		try {
-			$this->set_states($states);
+			$devices = Device::inHome($this->home_id)
+				->whereIn('uuid', array_keys($states))
+				->where('is_passive', false)
+				->with('abilities', 'states', 'board.channel')
+				->get()
+				//* No channel until the board has announced itself with /iam
+				->filter(fn(Device $device) => $device->board->channel);
+
+			$states = $devices->mapWithKeys(function (Device $device) use ($states) {
+				$fields = $device->abilities->map(fn(Ability $ability) => Ability::get_ability_field($ability->id));
+
+				return [$device->uuid => array_intersect_key($states[$device->uuid], $fields->flip()->all())];
+			})->filter();
+
+			Device::push_states($devices->filter(fn(Device $device) => $states->has($device->uuid)), $states->all());
 		} catch (\Throwable $th) {
 			report($th);
 		} finally {
 			self::$depth--;
 		}
+	}
+
+	/**
+	 * Keep the timers in step with the board
+	 *
+	 * While the automation is on, each Every block has a timer for its next time.
+	 * A Sleep that's waiting keeps waiting, unless its block was removed. Switched
+	 * off, it has none.
+	 *
+	 * @return void
+	 */
+	public function set_timers(): void
+	{
+		$blocks	= collect($this->is_enabled ? $this->blocks : []);
+		$every	= $blocks->where('type', 'every');
+
+		$this->timers()->whereNotIn('block_id', $blocks->whereIn('type', ['every', 'sleep'])->pluck('id'))->delete();
+
+		if ($every->isNotEmpty()) {
+			AutomationTimer::upsert(
+				$every->map(fn(array $block) => [
+					'automation_id'	=> $this->id,
+					'block_id'		=> $block['id'],
+					'due_at'		=> self::next_tick($block['data']),
+				])->values()->all(),
+				['automation_id', 'block_id'],
+				['due_at'],
+			);
+		}
+	}
+
+	/**
+	 * Get how long an Every or a Sleep block counts
+	 *
+	 * @param array{amount?: int, unit?: string} $data
+	 * @return int in seconds
+	 */
+	public static function seconds(array $data): int
+	{
+		return max(1, (int) ($data['amount'] ?? 1)) * (self::UNITS[$data['unit'] ?? ''] ?? 1);
+	}
+
+	/**
+	 * Get an Every block's next time: on the clock, so every 5 minutes is at :00, :05, :10...
+	 *
+	 * @param array{amount?: int, unit?: string} $data
+	 * @return Carbon
+	 */
+	public static function next_tick(array $data): Carbon
+	{
+		$seconds	= self::seconds($data);
+		$now		= now();
+
+		return $now->copy()->setTimestamp((intdiv($now->timestamp, $seconds) + 1) * $seconds);
 	}
 
 	/**
@@ -158,112 +261,6 @@ class Automation extends Model
 		return collect($this->blocks)->contains(
 			fn($block) => ($block['type'] ?? null) === 'device' && ($block['data']['device'] ?? null) === $device->uuid
 		);
-	}
-
-	/**
-	 * Get the states the Set State blocks set, for the conditions the change turns true or false
-	 *
-	 * @param Device $device
-	 * @param Collection<string, mixed> $before
-	 * @param Collection<string, mixed> $changed
-	 * @return array<string, array<string, mixed>> each device's states, keyed by its uuid
-	 */
-	private function states_to_set(Device $device, Collection $before, Collection $changed): array
-	{
-		$blocks	= collect($this->blocks)->keyBy('id');
-		$states	= [];
-
-		foreach ($this->wires as $wire) {
-			$source		= $blocks->get($wire['source'] ?? null);
-			$condition	= $blocks->get($wire['target'] ?? null);
-			$field		= $wire['sourceHandle'] ?? null;
-
-			$reads_change = ($source['type'] ?? null) === 'device'
-				&& ($source['data']['device'] ?? null) === $device->uuid
-				&& $changed->has($field)
-				&& ($condition['type'] ?? null) === 'condition';
-
-			if (!$reads_change) {
-				continue;
-			}
-
-			$held	= self::holds($condition['data'] ?? [], $before->get($field));
-			$holds	= self::holds($condition['data'] ?? [], $changed->get($field));
-
-			//* Only the moment it turns true or false, not while it stays so
-			if ($held === $holds) {
-				continue;
-			}
-
-			$output = $holds ? 'out' : 'else';
-
-			foreach ($this->wires as $next) {
-				$is_from_output	= ($next['source'] ?? null) === $condition['id'] && ($next['sourceHandle'] ?? null) === $output;
-				$set_state		= $is_from_output ? $blocks->get($next['target'] ?? null) : null;
-				$uuid			= $set_state['data']['device'] ?? null;
-
-				if (($set_state['type'] ?? null) === 'set_state' && $uuid && !empty($set_state['data']['state'])) {
-					$states[$uuid] = [...$states[$uuid] ?? [], ...$set_state['data']['state']];
-				}
-			}
-		}
-
-		return $states;
-	}
-
-	/**
-	 * Set the devices' states and push them to their boards
-	 *
-	 * Only the home's devices that can be commanded and are online are set, and only
-	 * with the states they still have.
-	 *
-	 * @param array<string, array<string, mixed>> $states each device's states, keyed by its uuid
-	 * @return void
-	 * @throws \Throwable when the broker can't be reached
-	 */
-	private function set_states(array $states): void
-	{
-		$devices = Device::inHome($this->home_id)
-			->whereIn('uuid', array_keys($states))
-			->where('is_passive', false)
-			->with('abilities', 'states', 'board.channel')
-			->get()
-			//* No channel until the board has announced itself with /iam
-			->filter(fn(Device $device) => $device->board->channel);
-
-		$states = $devices->mapWithKeys(function (Device $device) use ($states) {
-			$fields = $device->abilities->map(fn(Ability $ability) => Ability::get_ability_field($ability->id));
-
-			return [$device->uuid => array_intersect_key($states[$device->uuid], $fields->flip()->all())];
-		})->filter();
-
-		Device::push_states($devices->filter(fn(Device $device) => $states->has($device->uuid)), $states->all());
-	}
-
-	/**
-	 * Check whether a Condition block holds for the value
-	 *
-	 * @param array{operator?: string, value?: mixed} $condition
-	 * @param mixed $value null when the device hasn't had the state yet
-	 * @return bool
-	 */
-	private static function holds(array $condition, mixed $value): bool
-	{
-		$expected = $condition['value'] ?? null;
-
-		if ($value === null || $expected === null) {
-			return false;
-		}
-
-		return match ($condition['operator'] ?? null) {
-			'='		=> $value == $expected,
-			'!='	=> $value != $expected,
-			'>'		=> $value > $expected,
-			'<'		=> $value < $expected,
-			'>='	=> $value >= $expected,
-			'<='	=> $value <= $expected,
-			default	=> false,
-		};
 	}
 
 	/**

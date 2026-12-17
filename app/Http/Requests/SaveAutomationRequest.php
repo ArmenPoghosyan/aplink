@@ -15,7 +15,7 @@ use Illuminate\Validation\Rule;
 class SaveAutomationRequest extends FormRequest
 {
 	//* The kinds of blocks on a board. A group is an outline with a title around other blocks.
-	const BLOCK_TYPES = ['device', 'condition', 'set_state', 'group'];
+	const BLOCK_TYPES = ['device', 'condition', 'and', 'or', 'set_state', 'every', 'sleep', 'group'];
 
 	/**
 	 * Determine if the user is authorized to make this request.
@@ -60,12 +60,15 @@ class SaveAutomationRequest extends FormRequest
 			'blocks.*.position'		=> 'required|array:x,y',
 			'blocks.*.position.x'	=> 'required|numeric',
 			'blocks.*.position.y'	=> 'required|numeric',
-			'blocks.*.data'			=> 'present|array:device,operator,value,state,title,description,width,height',
+			'blocks.*.data'			=> 'present|array:device,operator,value,state,amount,unit,title,description,width,height',
 			//* A Device block shows one of the home's devices. A Set State block may not have one yet.
 			'blocks.*.data.device'	=> ['nullable', 'required_if:blocks.*.type,device', 'string', Rule::in($devices->keys())],
 			'blocks.*.data.operator'	=> ['nullable', Rule::in(Automation::OPERATORS)],
 			'blocks.*.data.value'	=> ['nullable', $this->switch_or_number(...)],
 			'blocks.*.data.state'	=> 'nullable|array',
+			//* How often an Every block fires, how long a Sleep waits
+			'blocks.*.data.amount'	=> 'nullable|required_if:blocks.*.type,every,sleep|integer|between:1,999',
+			'blocks.*.data.unit'	=> ['nullable', 'required_if:blocks.*.type,every,sleep', Rule::in(array_keys(Automation::UNITS))],
 			//* A group's title, description and size
 			'blocks.*.data.title'		=> 'nullable|string|max:255',
 			'blocks.*.data.description'	=> 'nullable|string|max:2000',

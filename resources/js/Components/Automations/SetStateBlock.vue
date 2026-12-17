@@ -1,11 +1,12 @@
 <script setup>
-// Sets a device's states on an automation's board, the moment a condition
-// wired into it turns true. It picks the device itself, then which of its
+// Sets a device's states on an automation's board, each time a block fires
+// into it, then fires on. It picks the device itself, then which of its
 // states to set (on or off, brightness, colour, effect...) and to what.
 import { computed, inject } from 'vue';
 import { Handle, Position, useVueFlow } from '@vue-flow/core';
 import { useStore } from 'vuex';
 import BlockCard from '@/Components/Automations/BlockCard.vue';
+import BlockOutput from '@/Components/Automations/BlockOutput.vue';
 import ValueInput from '@/Components/Automations/ValueInput.vue';
 import { device_controls } from '@/composables/use_devices';
 import { starting_value } from '@/composables/use_automations';
@@ -109,6 +110,8 @@ const toggle_state = (ability, included) => {
                 />
             </div>
         </div>
+
+        <BlockOutput handle="out" name="Then" when="once set" />
     </BlockCard>
 </template>
 

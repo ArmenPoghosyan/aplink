@@ -1,13 +1,14 @@
 <script setup>
 // A condition on an automation's board: the device state wired into it is
-// compared with a value. The moment that turns true, the Set State blocks
-// wired out of its Then output run; the moment it turns false, those of its
-// Else output. Numbers compare with =, ≠, >, <, ≥ and ≤; on or off, choices
-// and colours with = and ≠.
+// compared with a value. The moment that turns true its Then output fires,
+// the moment it turns false its Else output. Numbers compare with =, ≠, >, <,
+// ≥ and ≤; on or off, choices and colours with = and ≠.
 import { computed, inject, watch } from 'vue';
 import { Handle, Position, useNodeConnections, useVueFlow } from '@vue-flow/core';
 import { useStore } from 'vuex';
 import BlockCard from '@/Components/Automations/BlockCard.vue';
+import BlockOutput from '@/Components/Automations/BlockOutput.vue';
+import SegmentedButtons from '@/Components/Automations/SegmentedButtons.vue';
 import ValueInput from '@/Components/Automations/ValueInput.vue';
 import { operators_for, value_text } from '@/composables/use_automations';
 
@@ -80,21 +81,13 @@ watch(field, (now) => {
             <div v-else class="condition__now">Wire a device's state into this block to compare it.</div>
 
             <template v-if="ability">
-                <div class="condition__operators nodrag" role="radiogroup" aria-label="Compare">
-                    <button
-                        v-for="operator in operators"
-                        :key="operator.value"
-                        type="button"
-                        role="radio"
-                        class="condition__operator"
-                        :class="{ 'condition__operator--selected': data.operator === operator.value }"
-                        :aria-checked="data.operator === operator.value"
-                        :disabled="!editable"
-                        @click="set({ operator: operator.value })"
-                    >
-                        {{ operator.label }}
-                    </button>
-                </div>
+                <SegmentedButtons
+                    :options="operators"
+                    :model-value="data.operator"
+                    label="Compare"
+                    :disabled="!editable"
+                    @update:model-value="set({ operator: $event })"
+                />
 
                 <ValueInput
                     :device="device"
@@ -107,16 +100,8 @@ watch(field, (now) => {
         </div>
 
         <!-- "out" is Then's id since before Else -->
-        <div class="condition-output">
-            <span class="condition-output__when">turns true</span>
-            <span class="condition-output__name">Then</span>
-            <Handle id="out" type="source" :position="Position.Right" />
-        </div>
-        <div class="condition-output">
-            <span class="condition-output__when">turns false</span>
-            <span class="condition-output__name">Else</span>
-            <Handle id="else" type="source" :position="Position.Right" />
-        </div>
+        <BlockOutput handle="out" name="Then" when="turns true" />
+        <BlockOutput handle="else" name="Else" when="turns false" />
     </BlockCard>
 </template>
 
@@ -138,65 +123,4 @@ watch(field, (now) => {
     font-weight: 500;
 }
 
-/* One row of segmented buttons */
-.condition__operators {
-    display: flex;
-    padding: 3px;
-    border-radius: 14px;
-    background: var(--md-surface-container-high);
-}
-
-.condition__operator {
-    flex: 1;
-    height: 32px;
-    border: 0;
-    border-radius: 11px;
-    background: transparent;
-    color: var(--md-on-surface-variant);
-    font: inherit;
-    font-size: 16px;
-    font-weight: 500;
-    cursor: pointer;
-    transition: background-color 0.15s ease;
-}
-
-.condition__operator:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--md-on-surface) 6%, transparent);
-}
-
-.condition__operator:focus-visible {
-    outline: 3px solid var(--md-primary);
-    outline-offset: -3px;
-}
-
-.condition__operator:disabled {
-    cursor: default;
-}
-
-.condition__operator--selected,
-.condition__operator--selected:hover:not(:disabled) {
-    background: var(--tone-solid);
-    color: var(--tone-on-solid);
-}
-
-/* Then and Else, each an output on the right edge */
-.condition-output {
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 8px;
-    min-height: 36px;
-    padding: 0 20px 0 16px;
-    font-size: 14px;
-}
-
-.condition-output__when {
-    font-size: 12px;
-    color: var(--md-on-surface-variant);
-}
-
-.condition-output__name {
-    font-weight: 500;
-}
 </style>
