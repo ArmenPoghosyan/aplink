@@ -46,7 +46,13 @@ const make_section = (key, name, in_section) => {
     const section_devices = devices.value.filter((device) => in_section(device.room_uuid));
     const section_scenes = scenes.value.filter((scene) => in_section(scene.room_uuid));
 
-    return { key, name, devices: section_devices, tiles: [...section_devices, ...section_scenes].sort(by_position) };
+    return {
+        key,
+        name,
+        devices: section_devices,
+        has_scenes: section_scenes.length > 0,
+        tiles: [...section_devices, ...section_scenes].sort(by_position),
+    };
 };
 
 // Each room, then what's in no room. With no rooms at all there is one
@@ -233,6 +239,7 @@ const held_style = computed(() => ({
                         tag="div"
                         name="device"
                         class="device-grid"
+                        :class="{ 'device-grid--devices-only': !section.has_scenes }"
                         :data-reorder-list="section.key"
                         @touchmove="block_scroll"
                     >
@@ -240,7 +247,7 @@ const held_style = computed(() => ({
                             v-for="tile in shown_tiles(section)"
                             :key="tile.uuid"
                             class="device-slot"
-                            :class="{ 'device-slot--held': dragging?.key === tile.uuid }"
+                            :class="{ 'device-slot--scene': tile.is_scene, 'device-slot--held': dragging?.key === tile.uuid }"
                             :data-reorder-key="tile.uuid"
                         >
                             <SceneTile
@@ -263,7 +270,7 @@ const held_style = computed(() => ({
 
         <!-- The device or scene being moved, under the finger -->
         <Teleport to="body">
-            <div v-if="held_tile" class="held-device" :style="held_style">
+            <div v-if="held_tile" class="held-device" :class="{ 'held-device--scene': held_tile.is_scene }" :style="held_style">
                 <SceneTile v-if="held_tile.is_scene" :scene="held_tile" />
                 <DeviceTile v-else :device="held_tile" />
             </div>
@@ -336,23 +343,33 @@ const held_style = computed(() => ({
     text-align: center;
 }
 
-/* Two to a row on phones */
+/* A device takes two columns and a scene one, so two scenes are as wide as a
+   device. Two devices to a row on phones. */
 .device-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 12px;
 }
 
+/* The columns come in pairs, so a row is always whole devices wide */
 @media (min-width: 600px) {
     .device-grid {
-        grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+        grid-template-columns: repeat(auto-fill, minmax(138px, 1fr) minmax(138px, 1fr));
         gap: 24px;
     }
 }
 
+.device-slot {
+    grid-column: span 2;
+}
+
+.device-slot--scene {
+    grid-column: span 1;
+}
+
 /* A device left alone on the last row of a phone takes the whole row */
 @media (max-width: 599.98px) {
-    .device-slot:last-child:nth-child(odd) {
+    .device-grid--devices-only .device-slot:last-child:nth-child(odd) {
         grid-column: 1 / -1;
     }
 }
@@ -401,6 +418,19 @@ const held_style = computed(() => ({
 @media (max-width: 599.98px) {
     .held-device {
         border-radius: 28px;
+    }
+}
+
+/* A scene's place and the held scene take its tile's corners */
+.device-slot--scene,
+.held-device--scene {
+    border-radius: 28px;
+}
+
+@media (max-width: 599.98px) {
+    .device-slot--scene,
+    .held-device--scene {
+        border-radius: 24px;
     }
 }
 

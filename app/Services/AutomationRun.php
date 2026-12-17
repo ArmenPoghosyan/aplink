@@ -21,7 +21,8 @@ use Illuminate\Support\{Carbon, Collection};
  *    while it doesn't. A Switch has a case for each value, the first that holds is
  *    on, or else Default. The state is the one wired into the block, or else the
  *    one the block before it compares, passed along. So "if warmer than 22, else
- *    if colder than 16" is a Condition wired from another one's Else.
+ *    if colder than 16" is a Condition wired from another one's Else. An AND or an
+ *    OR passes along the state of the first block wired into it that has one.
  *  - Wired after a deciding block, a Condition, a Switch or a Loop counts only
  *    while that block's output is on: none of its outputs is on otherwise.
  *  - An AND's Then is on while all the outputs wired into it are, an OR's while any
@@ -37,7 +38,8 @@ use Illuminate\Support\{Carbon, Collection};
  * counts, and has no Done. It starts the moment it has to repeat, or once its board
  * is saved or a state it reads changes while it has to and isn't. So "every 5
  * seconds, lower the brightness by 10, until it's 0" is a Loop whose Do is wired
- * into an Adjust.
+ * into an Adjust. Wired after an AND or an OR, a Loop with "until" is also done the
+ * moment that turns off.
  *
  * Blocks that fire (a Start when the automation is run by hand, an Every on the clock,
  * an At at its time of day, a Sleep, a Set State, an Adjust, a Scene, a Loop) make the deciding block they fire into
@@ -69,6 +71,9 @@ class AutomationRun
 
 	//* The blocks that do something the moment an output wired into them turns on
 	const DOING = ['set_state', 'adjust', 'scene', 'sleep'];
+
+	//* The blocks that combine outputs, and pass along the state of the first block wired into them that has one
+	const LOGIC = ['and', 'or'];
 
 	//* The blocks a scene sets off when it's set, those of them nothing is wired into:
 	//* a scene has no Start blocks
@@ -475,7 +480,7 @@ class AutomationRun
 	/**
 	 * After a change, start a Loop that has to repeat and isn't, and stop one the moment it no longer has to
 	 *
-	 * Stopped because its state holds, it fires Done.
+	 * Stopped because its state holds, or because an AND or an OR it's wired after turned off, it fires Done.
 	 *
 	 * @param array $loop
 	 * @param array<int, string> $was ["repeat"] when it had to repeat before the change
@@ -489,9 +494,27 @@ class AutomationRun
 		}
 
 		//* Only a Loop that's repeating has a round to come
-		if ($was && !$is && $this->automation->timers()->where('block_id', $loop['id'])->delete() && self::has_until($loop) && $this->holds($loop)) {
+		if (
+			$was && !$is
+			&& $this->automation->timers()->where('block_id', $loop['id'])->delete()
+			&& self::has_until($loop)
+			&& ($this->holds($loop) || $this->logic_turned_off($loop))
+		) {
 			$this->fire($loop['id'], 'done');
 		}
+	}
+
+	/**
+	 * Check whether a Loop no longer counts because the ANDs and ORs it's wired after are off
+	 *
+	 * @param array $loop
+	 * @return bool
+	 */
+	private function logic_turned_off(array $loop): bool
+	{
+		$after_logic = $this->wires_into($loop['id'])->contains(fn(array $wire) => $this->is_type($this->block($wire['source'] ?? null), self::LOGIC));
+
+		return $after_logic && !$this->counts($loop, [$loop['id']]);
 	}
 
 	/**
@@ -770,7 +793,8 @@ class AutomationRun
 
 	/**
 	 * Get the device state a Condition, a Switch or a Loop compares: the one wired
-	 * into it, or else the one the block before it compares, passed along
+	 * into it, or else the one the block before it compares, passed along. An AND or
+	 * an OR passes along the state of the first block wired into it that has one.
 	 *
 	 * @param array $block
 	 * @param array<int, string> $path
@@ -795,7 +819,7 @@ class AutomationRun
 
 		foreach ($inputs as $wire) {
 			$source = $this->block($wire['source'] ?? null);
-			$state	= $this->is_type($source, self::COMPARING) ? $this->state_compared($source, $path) : null;
+			$state	= $this->is_type($source, [...self::COMPARING, ...self::LOGIC]) ? $this->state_compared($source, $path) : null;
 
 			if ($state) {
 				return $state;

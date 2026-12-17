@@ -34,6 +34,10 @@ export const DECIDING = ['condition', 'switch', 'and', 'or', 'not', 'between'];
 // block before them compares, passed along
 export const COMPARING = ['condition', 'switch', 'loop'];
 
+// The blocks that combine outputs, and pass along the state of the first block
+// wired into them that has one
+export const LOGIC = ['and', 'or'];
+
 // The blocks that fire on their own, or once they've done something. What they
 // fire into checks right then.
 export const FIRING = ['start', 'every', 'at', 'sleep', 'set_state', 'adjust', 'scene', 'loop'];
@@ -221,7 +225,8 @@ export function can_wire(connection, { sourceNode, targetNode }) {
 }
 
 // The device state a Condition, a Switch or a Loop compares: the one wired into
-// it, or else the one the block before it compares, passed along.
+// it, or else the one the block before it compares, passed along. An AND or an
+// OR passes along the state of the first block wired into it that has one.
 // { device: uuid, field, passed: whether it comes from the block before }
 export function compared_state(id, { findNode, edges }, seen = new Set()) {
     if (seen.has(id)) {
@@ -238,7 +243,8 @@ export function compared_state(id, { findNode, edges }, seen = new Set()) {
     }
 
     for (const input of inputs) {
-        const state = COMPARING.includes(findNode(input.source)?.type) && compared_state(input.source, { findNode, edges }, seen);
+        const passes = [...COMPARING, ...LOGIC].includes(findNode(input.source)?.type);
+        const state = passes && compared_state(input.source, { findNode, edges }, seen);
 
         if (state) {
             return state;

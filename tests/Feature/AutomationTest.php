@@ -503,6 +503,125 @@ class AutomationTest extends TestCase
         $this->assertSame(0, $automation->timers()->count());
     }
 
+    public function test_a_loop_without_until_after_an_and_repeats_while_the_and_is_on(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-17 10:00:00'));
+        $fan = $this->fan();
+        $this->lamp->save_states(['brightness' => 50]);
+        $fan->save_states(['on_off' => true]);
+
+        // While it's warm and the fan runs, the lamp 10 dimmer every 5 seconds
+        $automation = $this->flat->automations()->create(['name' => 'Dim while cooling', ...$this->board_of([
+            $this->block('thermometer', 'device', ['device' => $this->sensor->uuid]),
+            $this->block('fan', 'device', ['device' => $fan->uuid]),
+            $this->block('warm', 'condition', ['operator' => '>', 'value' => 25]),
+            $this->block('fan_running', 'condition', ['operator' => '=', 'value' => true]),
+            $this->block('both', 'and', []),
+            $this->block('dimming', 'loop', ['until' => false, 'amount' => 5, 'unit' => 'seconds']),
+            $this->block('dimmer', 'adjust', ['devices' => [$this->lamp->uuid], 'by' => ['brightness' => -10]]),
+        ], [
+            ['thermometer', 'temperature', 'warm'],
+            ['fan', 'on_off', 'fan_running'],
+            ['warm', 'out', 'both'],
+            ['fan_running', 'out', 'both'],
+            ['both', 'out', 'dimming'],
+            ['dimming', 'do', 'dimmer'],
+        ])]);
+
+        MQTT::shouldReceive('publish')->twice();
+
+        $this->sensor->save_states(['temperature' => 26]);
+        $this->assertSame(40, $this->lamp->fresh()->get_states()['brightness']);
+
+        $this->travel(5)->seconds();
+        AutomationTimer::go_off_due();
+        $this->assertSame(30, $this->lamp->fresh()->get_states()['brightness']);
+
+        // The fan stopped: so does the loop
+        $fan->save_states(['on_off' => false]);
+        $this->assertSame(0, $automation->timers()->count());
+    }
+
+    public function test_a_loop_after_an_and_compares_the_state_passed_along_and_is_done_once_it_holds(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-17 10:00:00'));
+        $fan = $this->fan();
+        $fan->save_states(['on_off' => true]);
+
+        // While it's milder than 15 and the fan runs, the lamp on every minute till it's 22 or warmer
+        // (the temperature passed along through the AND, from the first block wired into it); then the fan off
+        $automation = $this->flat->automations()->create(['name' => 'Warm up', ...$this->board_of([
+            $this->block('thermometer', 'device', ['device' => $this->sensor->uuid]),
+            $this->block('fan', 'device', ['device' => $fan->uuid]),
+            $this->block('mild', 'condition', ['operator' => '>', 'value' => 15]),
+            $this->block('fan_running', 'condition', ['operator' => '=', 'value' => true]),
+            $this->block('both', 'and', []),
+            $this->block('warm_up', 'loop', ['operator' => '>=', 'value' => 22, 'amount' => 1, 'unit' => 'minutes']),
+            $this->block('lamp_on', 'set_state', ['device' => $this->lamp->uuid, 'state' => ['on_off' => true]]),
+            $this->block('fan_off', 'set_state', ['device' => $fan->uuid, 'state' => ['on_off' => false]]),
+        ], [
+            ['thermometer', 'temperature', 'mild'],
+            ['fan', 'on_off', 'fan_running'],
+            ['mild', 'out', 'both'],
+            ['fan_running', 'out', 'both'],
+            ['both', 'out', 'warm_up'],
+            ['warm_up', 'do', 'lamp_on'],
+            ['warm_up', 'done', 'fan_off'],
+        ])]);
+
+        MQTT::shouldReceive('publish')->times(3);
+
+        $this->sensor->save_states(['temperature' => 18]);
+        $this->assertTrue($this->lamp->fresh()->get_states()['on_off']);
+
+        $this->travel(1)->minutes();
+        AutomationTimer::go_off_due();
+        $this->assertSame(1, $automation->timers()->count());
+
+        // Warm enough: done
+        $this->sensor->save_states(['temperature' => 23]);
+        $this->assertFalse($fan->fresh()->get_states()['on_off']);
+        $this->assertSame(0, $automation->timers()->count());
+    }
+
+    public function test_a_loop_after_an_or_is_done_the_moment_the_or_turns_off(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-17 10:00:00'));
+        $fan = $this->fan();
+        $this->lamp->save_states(['on_off' => true, 'brightness' => 50]);
+
+        // While it's milder than 15 or the fan runs, the lamp 10 dimmer every 5 seconds till it's 22 or
+        // warmer; then the lamp off
+        $automation = $this->flat->automations()->create(['name' => 'Dim', ...$this->board_of([
+            $this->block('thermometer', 'device', ['device' => $this->sensor->uuid]),
+            $this->block('fan', 'device', ['device' => $fan->uuid]),
+            $this->block('mild', 'condition', ['operator' => '>', 'value' => 15]),
+            $this->block('fan_running', 'condition', ['operator' => '=', 'value' => true]),
+            $this->block('either', 'or', []),
+            $this->block('dimming', 'loop', ['operator' => '>=', 'value' => 22, 'amount' => 5, 'unit' => 'seconds']),
+            $this->block('dimmer', 'adjust', ['devices' => [$this->lamp->uuid], 'by' => ['brightness' => -10]]),
+            $this->block('lamp_off', 'set_state', ['device' => $this->lamp->uuid, 'state' => ['on_off' => false]]),
+        ], [
+            ['thermometer', 'temperature', 'mild'],
+            ['fan', 'on_off', 'fan_running'],
+            ['mild', 'out', 'either'],
+            ['fan_running', 'out', 'either'],
+            ['either', 'out', 'dimming'],
+            ['dimming', 'do', 'dimmer'],
+            ['dimming', 'done', 'lamp_off'],
+        ])]);
+
+        MQTT::shouldReceive('publish')->twice();
+
+        $this->sensor->save_states(['temperature' => 18]);
+        $this->assertSame(40, $this->lamp->fresh()->get_states()['brightness']);
+
+        // Colder, and the fan isn't running: the OR is off, so the loop is done though it's not 22
+        $this->sensor->save_states(['temperature' => 10]);
+        $this->assertFalse($this->lamp->fresh()->get_states()['on_off']);
+        $this->assertSame(0, $automation->timers()->count());
+    }
+
     public function test_a_loop_into_an_adjust_that_toggles_blinks_the_lamp(): void
     {
         $this->travelTo(Carbon::parse('2026-12-17 10:00:00'));

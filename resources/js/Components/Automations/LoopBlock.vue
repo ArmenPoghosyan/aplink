@@ -1,11 +1,12 @@
 <script setup>
 // A Loop on an automation's board: it repeats a job until a device's state
 // holds. The state is the one wired into it, or else the one the block before
-// it compares. While it counts and the state doesn't hold, its Do fires every
-// so often; once the state holds, its Done fires and it stops. It says so when
-// the state holds already, as then there's nothing to repeat. Without "until"
-// it repeats on and on while it counts, and has no Done. Started again while
-// it repeats, it starts over.
+// it compares (an AND or an OR passes along its first one's). While it counts
+// and the state doesn't hold, its Do fires every so often; once the state
+// holds, or an AND or an OR it's wired after turns off, its Done fires and it
+// stops. It says so when the state holds already, as then there's nothing to
+// repeat. Without "until" it repeats on and on while it counts, and has no
+// Done. Started again while it repeats, it starts over.
 import { computed, inject } from 'vue';
 import { Handle, Position, useVueFlow } from '@vue-flow/core';
 import BlockCard from '@/Components/Automations/BlockCard.vue';
@@ -13,7 +14,7 @@ import BlockOutput from '@/Components/Automations/BlockOutput.vue';
 import Comparison from '@/Components/Automations/Comparison.vue';
 import DurationInput from '@/Components/Automations/DurationInput.vue';
 import MdSwitch from '@/Components/MdSwitch.vue';
-import { OPERATORS, compares, duration_text, on_new_state, restarted, use_compared_state } from '@/composables/use_automations';
+import { LOGIC, OPERATORS, compares, duration_text, on_new_state, restarted, use_compared_state } from '@/composables/use_automations';
 import { value_text } from '@/composables/use_devices';
 
 defineOptions({ inheritAttrs: false });
@@ -36,7 +37,7 @@ const props = defineProps({
 });
 
 const editable = inject('editable');
-const { updateNodeData, edges, removeEdges } = useVueFlow();
+const { updateNodeData, edges, removeEdges, findNode } = useVueFlow();
 
 // Saved before it could do without, it has "until"
 const has_until = computed(() => props.data.until !== false);
@@ -59,6 +60,18 @@ const set_until = (until) => {
 
     set({ until });
 };
+
+// The AND or OR it's wired after, which also ends it as it turns off: "AND", "OR" or null
+const logic_before = computed(() => {
+    const type = edges.value
+        .filter((edge) => edge.target === props.id)
+        .map((edge) => findNode(edge.source)?.type)
+        .find((type) => LOGIC.includes(type));
+
+    return type ? type.toUpperCase() : null;
+});
+
+const done_when = computed(() => (logic_before.value ? `once it holds, or the ${logic_before.value} turns off` : 'once it holds'));
 
 // e.g. "Until Temperature ≥ 20°C"
 const subtitle = computed(() => {
@@ -119,7 +132,7 @@ const subtitle = computed(() => {
         </div>
 
         <BlockOutput handle="do" name="Do" :when="`every ${duration_text(data)}`" />
-        <BlockOutput v-if="has_until" handle="done" name="Done" when="once it holds" />
+        <BlockOutput v-if="has_until" handle="done" name="Done" :when="done_when" />
     </BlockCard>
 </template>
 
