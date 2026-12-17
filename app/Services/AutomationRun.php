@@ -25,10 +25,12 @@ use Illuminate\Support\Collection;
  *
  * The moment an output turns on, the blocks after it that do something run: a Set
  * State sets its devices' states and fires on, an Adjust raises or lowers them by
- * an amount and fires on, a Sleep waits and fires on. A Loop repeats: from the
- * moment it counts and its state doesn't hold, its Do fires every so often, and
- * once the state holds, its Done. So "every 5 seconds, lower the brightness by 10,
- * until it's 0" is a Loop whose Do is wired into an Adjust.
+ * an amount and fires on, a Sleep waits and fires on. A Loop repeats: while it
+ * counts and its state is known and doesn't hold, its Do fires every so often, and
+ * once the state holds, its Done. It starts the moment it has to repeat, or once
+ * its board is saved or a state it reads changes while it has to and isn't. So
+ * "every 5 seconds, lower the brightness by 10, until it's 0" is a Loop whose Do
+ * is wired into an Adjust.
  *
  * Blocks that fire (an Every on the clock, a Sleep, a Set State, an Adjust, a Loop) make the
  * deciding block they fire into check right then, and fire its output that's on.
@@ -130,6 +132,24 @@ class AutomationRun
 			$this->loop_round($block);
 		} else {
 			$this->fire($block_id, 'out');
+		}
+
+		$this->finish();
+	}
+
+	/**
+	 * Start the Loops that have to repeat and aren't, as the devices are now: once the board is saved
+	 *
+	 * Those that act only when fired into wait for that.
+	 *
+	 * @return void
+	 */
+	public function start_loops(): void
+	{
+		foreach ($this->blocks->where('type', 'loop') as $loop) {
+			if (!$this->acts_when_fired($loop) && $this->repeats($loop) && !$this->is_repeating($loop)) {
+				$this->loop_round($loop);
+			}
 		}
 
 		$this->finish();
@@ -281,7 +301,7 @@ class AutomationRun
 	}
 
 	/**
-	 * Start a Loop the moment it has to repeat, and stop it the moment it no longer has to
+	 * After a change, start a Loop that has to repeat and isn't, and stop one the moment it no longer has to
 	 *
 	 * Stopped because its state holds, it fires Done.
 	 *
@@ -292,7 +312,7 @@ class AutomationRun
 	 */
 	private function loop_turned(array $loop, array $was, array $is): void
 	{
-		if ($is && !$was) {
+		if ($is && !$this->is_repeating($loop)) {
 			$this->loop_round($loop);
 		}
 
@@ -300,6 +320,28 @@ class AutomationRun
 		if ($was && !$is && $this->automation->timers()->where('block_id', $loop['id'])->delete() && $this->holds($loop)) {
 			$this->fire($loop['id'], 'done');
 		}
+	}
+
+	/**
+	 * Check whether a Loop has to repeat: it counts, and its state is known and doesn't hold
+	 *
+	 * @param array $loop
+	 * @return bool
+	 */
+	private function repeats(array $loop): bool
+	{
+		return $this->counts($loop, [$loop['id']]) && $this->state_of($loop) !== null && !$this->holds($loop);
+	}
+
+	/**
+	 * Check whether a Loop is repeating: it has a round to come
+	 *
+	 * @param array $loop
+	 * @return bool
+	 */
+	private function is_repeating(array $loop): bool
+	{
+		return isset($this->timers[$loop['id']]) || $this->automation->timers()->where('block_id', $loop['id'])->exists();
 	}
 
 	/**
@@ -345,7 +387,7 @@ class AutomationRun
 
 		foreach ($blocks as $block) {
 			$output = $block['type'] === 'loop'
-				? ($this->counts($block, [$block['id']]) && !$this->holds($block) ? 'repeat' : null)
+				? ($this->repeats($block) ? 'repeat' : null)
 				: $this->output_on($block);
 
 			$on[$block['id']] = $output === null ? [] : [$output];

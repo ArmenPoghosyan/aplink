@@ -356,6 +356,34 @@ class AutomationTest extends TestCase
         $this->sensor->save_states(['temperature' => 31]);
     }
 
+    public function test_a_switch_of_thresholds_from_the_highest_down_turns_on_a_case_for_each_step(): void
+    {
+        $this->flat->automations()->create(['name' => 'Lamp by warmth', ...$this->board_of([
+            $this->block('thermometer', 'device', ['device' => $this->sensor->uuid]),
+            $this->block('warmth', 'switch', ['cases' => [
+                ['id' => 'hot', 'operator' => '>', 'value' => 30],
+                ['id' => 'warm', 'operator' => '>', 'value' => 20],
+                ['id' => 'mild', 'operator' => '>', 'value' => 10],
+            ]]),
+            $this->block('dim', 'set_state', ['device' => $this->lamp->uuid, 'state' => ['brightness' => 10]]),
+            $this->block('half', 'set_state', ['device' => $this->lamp->uuid, 'state' => ['brightness' => 50]]),
+            $this->block('bright', 'set_state', ['device' => $this->lamp->uuid, 'state' => ['brightness' => 100]]),
+        ], [
+            ['thermometer', 'temperature', 'warmth'],
+            ['warmth', 'hot', 'dim'],
+            ['warmth', 'warm', 'half'],
+            ['warmth', 'mild', 'bright'],
+        ])]);
+
+        MQTT::shouldReceive('publish')->times(4);
+
+        // 25 is above 10 too, but "> 20" comes first
+        foreach ([15 => 100, 25 => 50, 35 => 10, 28 => 50] as $temperature => $brightness) {
+            $this->sensor->save_states(['temperature' => $temperature]);
+            $this->assertSame($brightness, $this->lamp->fresh()->get_states()['brightness']);
+        }
+    }
+
     public function test_a_loop_repeats_its_job_until_its_state_holds(): void
     {
         $this->travelTo(Carbon::parse('2026-12-17 10:00:00'));
@@ -411,16 +439,16 @@ class AutomationTest extends TestCase
             ['fade', 'done', 'lamp_off'],
         ]);
 
+        MQTT::shouldReceive('publish')->times(4);
+
+        // Lit when the board is saved: the first round right away, 25 → 15
+        $this->lamp->save_states(['brightness' => 25]);
+
         $this->actingAs($this->ann)
             ->patchJson(route('automations.update', $automation), $board)
             ->assertOk()
             ->assertJsonPath('automation.blocks.2.data.by', ['brightness' => -10]);
 
-        MQTT::shouldReceive('publish')->times(4);
-
-        // Dark, then brightened: the first round now, 25 → 15
-        $this->lamp->save_states(['brightness' => 0]);
-        $this->lamp->save_states(['brightness' => 25]);
         $this->assertSame(15, $this->lamp->fresh()->get_states()['brightness']);
 
         $this->travel(5)->seconds();

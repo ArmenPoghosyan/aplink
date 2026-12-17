@@ -93,8 +93,9 @@ class Automation extends Model
 		static::saved(function (Automation $automation) {
 			Cache::forget(self::cache_key($automation->home_id));
 
-			if ($automation->wasRecentlyCreated || $automation->wasChanged(['blocks', 'is_enabled'])) {
+			if ($automation->wasRecentlyCreated || $automation->wasChanged(['blocks', 'wires', 'is_enabled'])) {
 				$automation->set_timers();
+				$automation->start_loops();
 			}
 		});
 
@@ -162,6 +163,18 @@ class Automation extends Model
 	public function wake(string $block_id): void
 	{
 		(new AutomationRun($this))->wake($block_id);
+	}
+
+	/**
+	 * Start the Loops that have to repeat as the devices are now, while the automation is on
+	 *
+	 * @return void
+	 */
+	public function start_loops(): void
+	{
+		if ($this->is_enabled && collect($this->blocks)->contains('type', 'loop')) {
+			(new AutomationRun($this))->start_loops();
+		}
 	}
 
 	/**

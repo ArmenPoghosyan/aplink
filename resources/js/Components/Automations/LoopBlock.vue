@@ -1,16 +1,17 @@
 <script setup>
 // A Loop on an automation's board: it repeats a job until a device's state
 // holds. The state is the one wired into it, or else the one the block before
-// it compares. From the moment it counts and the state doesn't hold, its Do
-// fires every so often; once the state holds, its Done fires and it stops.
-// Started again while it repeats, it starts over.
+// it compares. While it counts and the state doesn't hold, its Do fires every
+// so often; once the state holds, its Done fires and it stops. It says so when
+// the state holds already, as then there's nothing to repeat. Started again
+// while it repeats, it starts over.
 import { computed, inject } from 'vue';
 import { Handle, Position, useVueFlow } from '@vue-flow/core';
 import BlockCard from '@/Components/Automations/BlockCard.vue';
 import BlockOutput from '@/Components/Automations/BlockOutput.vue';
 import Comparison from '@/Components/Automations/Comparison.vue';
 import DurationInput from '@/Components/Automations/DurationInput.vue';
-import { OPERATORS, duration_text, on_new_state, restarted, use_compared_state, value_text } from '@/composables/use_automations';
+import { OPERATORS, compares, duration_text, on_new_state, restarted, use_compared_state, value_text } from '@/composables/use_automations';
 
 defineOptions({ inheritAttrs: false });
 
@@ -39,6 +40,8 @@ const set = (changes) => updateNodeData(props.id, changes);
 
 on_new_state(ability, () => set(restarted(props.data, ability.value)));
 
+const holds_now = computed(() => Boolean(ability.value) && compares(props.data, device.value.state[ability.value.field]));
+
 // e.g. "Until Temperature ≥ 20°C"
 const subtitle = computed(() => {
     if (!ability.value) {
@@ -56,7 +59,7 @@ const subtitle = computed(() => {
         <Handle id="in" type="target" :position="Position.Left" />
 
         <div class="loop">
-            <div class="loop__label">Until</div>
+            <div class="loop__label">Repeat until</div>
             <Comparison
                 :device="device"
                 :ability="ability"
@@ -66,6 +69,11 @@ const subtitle = computed(() => {
                 :disabled="!editable"
                 @update="set"
             />
+
+            <div v-if="holds_now" class="loop__holds">
+                <q-icon name="sym_r_info" size="18px" />
+                It holds already, so there's nothing to repeat. It repeats once it doesn't.
+            </div>
 
             <div class="loop__label">A round every</div>
             <DurationInput :amount="data.amount" :unit="data.unit" label="Every" :disabled="!editable" @update="set" />
@@ -82,6 +90,18 @@ const subtitle = computed(() => {
     flex-direction: column;
     gap: 8px;
     padding: 4px 16px 8px;
+}
+
+.loop__holds {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 12px;
+    background: var(--tone-container);
+    color: var(--tone-on-container);
+    font-size: 13px;
+    line-height: 1.4;
 }
 
 .loop__label {

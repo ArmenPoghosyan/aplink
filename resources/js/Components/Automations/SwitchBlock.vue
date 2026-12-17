@@ -1,7 +1,9 @@
 <script setup>
 // A Switch on an automation's board: a device's state goes through its cases
-// in order, and the first one it matches is its output that's on. When it
-// matches none, Default is. The state is the one wired into it, or else the
+// from the top, and the first one it matches is its output that's on. When it
+// matches none, Default is. So thresholds go from the highest down: > 75, > 50,
+// > 25. The output that's on for the state as it is now is lit, and a case
+// moves up or down with its wires. The state is the one wired into it, or else the
 // one the block before it compares, passed along. Wired after another block's
 // output, it counts only while that output is on. With a block firing into it
 // it checks only when that one fires instead.
@@ -10,7 +12,7 @@ import { Handle, Position, useVueFlow } from '@vue-flow/core';
 import BlockCard from '@/Components/Automations/BlockCard.vue';
 import BlockOutput from '@/Components/Automations/BlockOutput.vue';
 import ValueInput from '@/Components/Automations/ValueInput.vue';
-import { new_case, on_new_state, operators_for, restarted, use_compared_state, value_text } from '@/composables/use_automations';
+import { compares, new_case, on_new_state, operators_for, restarted, use_compared_state, value_text } from '@/composables/use_automations';
 
 defineOptions({ inheritAttrs: false });
 
@@ -40,6 +42,17 @@ const { device, ability, is_passed, fired_only } = use_compared_state(props.id);
 
 const operators = computed(() => operators_for(ability.value));
 
+// The output that's on for the state as it is now: the first case it matches, or "default"
+const on_now = computed(() => {
+    if (!ability.value) {
+        return null;
+    }
+
+    const now = device.value.state[ability.value.field];
+
+    return props.data.cases.find((item) => compares(item, now))?.id ?? 'default';
+});
+
 const set_cases = (cases) => updateNodeData(props.id, { cases });
 
 const set_case = (index, changes) =>
@@ -52,6 +65,15 @@ const outputs_changed = () => nextTick(() => updateNodeInternals([props.id]));
 
 const add_case = () => {
     set_cases([...props.data.cases, new_case()]);
+    outputs_changed();
+};
+
+// One place up (-1) or down (1), with the wires from its output
+const move_case = (index, by) => {
+    const cases = [...props.data.cases];
+
+    [cases[index], cases[index + by]] = [cases[index + by], cases[index]];
+    set_cases(cases);
     outputs_changed();
 };
 
@@ -81,11 +103,17 @@ const remove_case = (removed) => {
             </div>
             <div v-else>Wire a device's state in, or wire it after a Condition or a Switch.</div>
 
+            <div>The first case from the top that matches is on. The lit one is on now.</div>
             <div v-if="fired_only">Checks each time a block fires into it.</div>
         </div>
 
         <!-- The same height each, with the case's output at its end -->
-        <div v-for="(item, index) in data.cases" :key="item.id" class="switch__case">
+        <div
+            v-for="(item, index) in data.cases"
+            :key="item.id"
+            class="switch__case"
+            :class="{ 'switch__case--on': on_now === item.id }"
+        >
             <template v-if="ability">
                 <q-select
                     class="nodrag switch__operator"
@@ -122,10 +150,32 @@ const remove_case = (removed) => {
                 round
                 dense
                 size="sm"
-                icon="sym_r_remove"
-                :aria-label="`Remove case ${index + 1}`"
-                @click="remove_case(item)"
-            />
+                icon="sym_r_more_vert"
+                :aria-label="`Case ${index + 1} options`"
+            >
+                <q-menu anchor="bottom right" self="top right">
+                    <q-list dense>
+                        <q-item v-close-popup clickable :disable="index === 0" @click="move_case(index, -1)">
+                            <q-item-section avatar>
+                                <q-icon name="sym_r_arrow_upward" />
+                            </q-item-section>
+                            <q-item-section>Move up</q-item-section>
+                        </q-item>
+                        <q-item v-close-popup clickable :disable="index === data.cases.length - 1" @click="move_case(index, 1)">
+                            <q-item-section avatar>
+                                <q-icon name="sym_r_arrow_downward" />
+                            </q-item-section>
+                            <q-item-section>Move down</q-item-section>
+                        </q-item>
+                        <q-item v-close-popup clickable @click="remove_case(item)">
+                            <q-item-section avatar>
+                                <q-icon name="sym_r_delete" />
+                            </q-item-section>
+                            <q-item-section>Remove</q-item-section>
+                        </q-item>
+                    </q-list>
+                </q-menu>
+            </q-btn>
 
             <Handle :id="item.id" type="source" :position="Position.Right" />
         </div>
@@ -134,7 +184,12 @@ const remove_case = (removed) => {
             <q-btn class="nodrag" flat rounded dense no-caps icon="sym_r_add" label="Add case" @click="add_case" />
         </div>
 
-        <BlockOutput handle="default" name="Default" when="matches none" />
+        <BlockOutput
+            handle="default"
+            name="Default"
+            when="matches none"
+            :class="{ 'switch__case--on': on_now === 'default' }"
+        />
     </BlockCard>
 </template>
 
@@ -160,6 +215,11 @@ const remove_case = (removed) => {
     gap: 8px;
     height: 48px;
     padding: 0 20px 0 16px;
+}
+
+/* The output that's on for the state as it is now */
+.switch__case--on {
+    background: var(--tone-container);
 }
 
 .switch__operator {

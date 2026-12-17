@@ -1,9 +1,8 @@
 <script setup>
 // Sets the same states on some of the home's devices, each time a block fires
-// into it, then fires on. Each device takes the states it has. There's a row
-// for each state any of them has (on or off, brightness, colour, effect...):
-// ticked, the state is set to the value at the row's end. The rows keep their
-// height, so ticking one doesn't make the block grow.
+// into it, then fires on. Each device takes the states it has. It starts with
+// none: Add a state lists those any of them has (on or off, brightness, colour,
+// effect...), and each one added is a row with the value it's set to.
 import { computed, inject } from 'vue';
 import { Handle, Position, useVueFlow } from '@vue-flow/core';
 import { useStore } from 'vuex';
@@ -54,19 +53,25 @@ const subtitle = computed(() => {
 
 // The states any of them has, each with the first device that has it, whose
 // settings its value is picked from
-const rows = computed(() => {
-    const rows = new Map();
+const states = computed(() => {
+    const states = new Map();
 
     for (const device of devices.value) {
         for (const ability of settable(device)) {
-            if (!rows.has(ability.field)) {
-                rows.set(ability.field, { device, ability });
+            if (!states.has(ability.field)) {
+                states.set(ability.field, { device, ability });
             }
         }
     }
 
-    return [...rows.values()];
+    return [...states.values()];
 });
+
+const is_set = (ability) => ability.field in props.data.state;
+
+// Those it sets, in the order the devices have them, and those it can add
+const rows = computed(() => states.value.filter(({ ability }) => is_set(ability)));
+const addable = computed(() => states.value.filter(({ ability }) => !is_set(ability)));
 
 // Other devices keep only the states some of them still have
 function pick_devices(uuids) {
@@ -81,16 +86,15 @@ function pick_devices(uuids) {
     updateNodeData(props.id, { devices: uuids, state }, { replace: true });
 }
 
-const is_set = (ability) => ability.field in props.data.state;
-
 const set_value = (ability, value) => updateNodeData(props.id, { state: { ...props.data.state, [ability.field]: value } });
 
-const toggle_state = (device, ability, included) => {
+// Added, a state starts at what the device has now
+const add_state = (device, ability) => set_value(ability, starting_value(device, ability));
+
+const remove_state = (ability) => {
     const { [ability.field]: removed, ...rest } = props.data.state;
 
-    updateNodeData(props.id, {
-        state: included ? { ...rest, [ability.field]: starting_value(device, ability) } : rest,
-    });
+    updateNodeData(props.id, { state: rest });
 };
 </script>
 
@@ -104,17 +108,9 @@ const toggle_state = (device, ability, included) => {
 
         <div v-if="rows.length" class="set-state__rows">
             <div v-for="{ device, ability } in rows" :key="ability.field" class="set-state__row">
-                <q-checkbox
-                    class="nodrag"
-                    dense
-                    :model-value="is_set(ability)"
-                    :label="ability.control.label"
-                    :disable="!editable"
-                    @update:model-value="toggle_state(device, ability, $event)"
-                />
+                <span class="set-state__name">{{ ability.control.label }}</span>
 
                 <ValueInput
-                    v-if="is_set(ability)"
                     compact
                     :device="device"
                     :ability="ability"
@@ -122,7 +118,37 @@ const toggle_state = (device, ability, included) => {
                     :disabled="!editable"
                     @update:model-value="set_value(ability, $event)"
                 />
+
+                <q-btn
+                    v-if="editable"
+                    class="nodrag"
+                    flat
+                    round
+                    dense
+                    size="sm"
+                    icon="sym_r_close"
+                    :aria-label="`Don't set ${ability.control.label}`"
+                    @click="remove_state(ability)"
+                />
             </div>
+        </div>
+
+        <div v-if="editable && addable.length" class="set-state__add">
+            <q-btn class="nodrag" flat rounded dense no-caps icon="sym_r_add" label="Add a state">
+                <q-menu anchor="bottom left" self="top left">
+                    <q-list dense>
+                        <q-item
+                            v-for="{ device, ability } in addable"
+                            :key="ability.field"
+                            v-close-popup
+                            clickable
+                            @click="add_state(device, ability)"
+                        >
+                            <q-item-section>{{ ability.control.label }}</q-item-section>
+                        </q-item>
+                    </q-list>
+                </q-menu>
+            </q-btn>
         </div>
 
         <BlockOutput handle="out" name="Then" when="once set" />
@@ -138,12 +164,22 @@ const toggle_state = (device, ability, included) => {
     padding: 0 16px 4px;
 }
 
-/* All the same height, ticked or not */
+/* All the same height, whatever their value is picked with */
 .set-state__row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 8px;
     height: 48px;
+}
+
+/* Pushes the value and the remove button to the row's end */
+.set-state__name {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+}
+
+.set-state__add {
+    padding: 0 12px;
 }
 </style>

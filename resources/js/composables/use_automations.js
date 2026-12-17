@@ -48,6 +48,31 @@ export const is_number = (ability) => ['slider', 'reading'].includes(ability?.co
 
 export const operators_for = (ability) => (is_number(ability) ? OPERATORS : OPERATORS.slice(0, 2));
 
+// Whether a comparison { operator, value } holds for a state's value, as the
+// server checks it: not while either is unknown
+export function compares({ operator, value }, now) {
+    if (now === null || now === undefined || value === null || value === undefined) {
+        return false;
+    }
+
+    switch (operator) {
+        case '=':
+            return now === value;
+        case '!=':
+            return now !== value;
+        case '>':
+            return now > value;
+        case '<':
+            return now < value;
+        case '>=':
+            return now >= value;
+        case '<=':
+            return now <= value;
+        default:
+            return false;
+    }
+}
+
 // A number that's set, not only read, which an Adjust block raises or lowers: a brightness
 export const is_adjustable = (ability) => ability.control.type === 'slider';
 
