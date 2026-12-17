@@ -5,8 +5,9 @@
 // settings and places, the wires, where it was scrolled and zoomed to, and the
 // grid snap. Only the home's owners change it, the others in the home see it.
 // It can go full screen. Groups outline blocks with a title and a description,
-// and moving a group moves the blocks inside it.
-import { computed, markRaw, onBeforeUnmount, provide, ref, toRef, watch } from 'vue';
+// and moving a group moves the blocks inside it. While it's open it shows the
+// automation at work: what acts lights up, and what waits counts down.
+import { computed, markRaw, onBeforeUnmount, provide, reactive, ref, toRef, watch } from 'vue';
 import { Panel, VueFlow, isMacOs, useVueFlow } from '@vue-flow/core';
 import { Background } from '@vue-flow/background';
 import { useQuasar } from 'quasar';
@@ -27,6 +28,7 @@ import SwitchBlock from '@/Components/Automations/SwitchBlock.vue';
 import MdSwitch from '@/Components/MdSwitch.vue';
 import { COMPARING, GRID, block_defaults, block_id, can_wire } from '@/composables/use_automations';
 import { link_to } from '@/composables/use_link';
+import { listen } from '@/store/live';
 
 const props = defineProps({
     // As the store has it when the board opens. The board keeps its own copy from then on.
@@ -48,6 +50,55 @@ provide(
     'home_uuid',
     computed(() => props.automation.home_uuid),
 );
+
+// The automation at work, as the server tells the open board: the blocks that act
+// and the outputs a run goes along light up for a moment, and the blocks that
+// wait (an Every, a Sleep, a Loop) count down to when they fire next
+const LIT_MS = 1500;
+
+// How many of the latest runs keep each block id, or "<block id>.<output>", lit
+const lit = reactive(new Map());
+
+function light_up(keys) {
+    for (const key of keys) {
+        lit.set(key, (lit.get(key) ?? 0) + 1);
+
+        setTimeout(() => {
+            if (lit.get(key) > 1) {
+                lit.set(key, lit.get(key) - 1);
+            } else {
+                lit.delete(key);
+            }
+        }, LIT_MS);
+    }
+}
+
+// The time, to the second, for the countdowns
+const now = ref(Date.now());
+const ticking = setInterval(() => (now.value = Date.now()), 1000);
+
+provide('activity', {
+    is_lit: (key) => lit.has(key),
+    // When the block fires next, in ms, or null while it doesn't wait
+    due: (id) => {
+        const at = props.automation.timers?.[id];
+
+        return at ? Date.parse(at) : null;
+    },
+    now,
+});
+
+const stop_listening = listen(`automations.${props.automation.uuid}`, {
+    'automation.ran': ({ acted, passed, timers }) => {
+        store.commit('automations/set_timers', { uuid: props.automation.uuid, timers });
+        light_up([...acted, ...passed]);
+    },
+});
+
+onBeforeUnmount(() => {
+    stop_listening();
+    clearInterval(ticking);
+});
 
 const node_types = {
     device: markRaw(DeviceBlock),
@@ -83,7 +134,7 @@ const block_menus = [
         blocks: [
             { type: 'every', icon: 'sym_r_update', label: 'Every', caption: 'Fires every so many seconds, minutes or hours' },
             { type: 'sleep', icon: 'sym_r_hourglass_top', label: 'Sleep', caption: 'Waits a while, then fires on' },
-            { type: 'loop', icon: 'sym_r_repeat', label: 'Loop', caption: 'Repeats a job until a state holds' },
+            { type: 'loop', icon: 'sym_r_repeat', label: 'Loop', caption: 'Repeats a job until a state holds, or on and on' },
         ],
     },
 ];
@@ -721,6 +772,26 @@ function add_group() {
 .automation-board .vue-flow__edge.selected .vue-flow__edge-path {
     stroke: var(--md-primary);
     stroke-width: 3.5;
+}
+
+/* A wire the automation just went along: dashes flowing to the block it goes into */
+.automation-board .vue-flow__edge-path.board-wire--lit {
+    stroke: var(--md-primary);
+    stroke-width: 3.5;
+    stroke-dasharray: 8 6;
+    animation: board-wire-flow 0.5s linear infinite;
+}
+
+@keyframes board-wire-flow {
+    to {
+        stroke-dashoffset: -14;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .automation-board .vue-flow__edge-path.board-wire--lit {
+        animation: none;
+    }
 }
 
 .automation-board .vue-flow__selection,

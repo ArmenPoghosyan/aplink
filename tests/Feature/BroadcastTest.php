@@ -85,6 +85,12 @@ class BroadcastTest extends TestCase
         $this->actingAs($bob)->postJson('/broadcasting/auth', $this->subscribe("private-homes.{$flat->uuid}"))->assertForbidden();
         $this->actingAs($bob)->postJson('/broadcasting/auth', $this->subscribe("private-users.{$ann->uuid}"))->assertForbidden();
 
+        // An automation's board at work
+        $night = $flat->automations()->create(['name' => 'Night']);
+
+        $this->actingAs($ann)->postJson('/broadcasting/auth', $this->subscribe("private-automations.{$night->uuid}"))->assertOk();
+        $this->actingAs($bob)->postJson('/broadcasting/auth', $this->subscribe("private-automations.{$night->uuid}"))->assertForbidden();
+
         $this->actingAs($ann)->getJson(route('init'))->assertJsonPath('broadcasting.key', 'key');
     }
 

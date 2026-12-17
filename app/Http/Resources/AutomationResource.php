@@ -9,7 +9,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 /**
  * An automation as the web interface sees it, with its board as it was left
  *
- * Expects home to be loaded.
+ * Expects home to be loaded, and timers when there are several.
  *
  * @mixin Automation
  */
@@ -32,6 +32,8 @@ class AutomationResource extends JsonResource
 			//* null until it's been scrolled or zoomed
 			'viewport'		=> $this->viewport,
 			'snap'			=> $this->snap,
+			//* When its waiting blocks fire next, by block id
+			'timers'		=> $this->due_times(),
 		];
 	}
 
@@ -45,8 +47,10 @@ class AutomationResource extends JsonResource
 	{
 		$data = $block['data'] ?? [];
 
-		if (array_key_exists('state', $data)) {
-			$data['state'] = (object) ($data['state'] ?? []);
+		foreach (['state', 'by'] as $key) {
+			if (array_key_exists($key, $data)) {
+				$data[$key] = (object) ($data[$key] ?? []);
+			}
 		}
 
 		return [...$block, 'data' => (object) $data];

@@ -1,6 +1,7 @@
 <script setup>
 // A wire between two blocks of an automation's board. Picked, it shows a
-// button in its middle that removes it, which works with a finger too.
+// button in its middle that removes it, which works with a finger too. The
+// moment the automation goes along it, it lights up.
 import { computed, inject } from 'vue';
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, useVueFlow } from '@vue-flow/core';
 
@@ -10,6 +11,15 @@ const props = defineProps({
     id: {
         type: String,
         required: true,
+    },
+    // The block it comes out of, and which of its outputs
+    source: {
+        type: String,
+        required: true,
+    },
+    sourceHandleId: {
+        type: String,
+        default: null,
     },
     sourceX: {
         type: Number,
@@ -42,14 +52,17 @@ const props = defineProps({
 });
 
 const editable = inject('editable');
+const activity = inject('activity');
 const { removeEdges } = useVueFlow();
+
+const lit = computed(() => activity.is_lit(`${props.source}.${props.sourceHandleId}`));
 
 // [path, middle x, middle y]
 const path = computed(() => getBezierPath(props));
 </script>
 
 <template>
-    <BaseEdge :id="id" :path="path[0]" />
+    <BaseEdge :id="id" :path="path[0]" :class="{ 'board-wire--lit': lit }" />
 
     <EdgeLabelRenderer v-if="selected && editable">
         <button

@@ -142,7 +142,7 @@ export const block_defaults = {
     adjust: () => ({ devices: [], by: {} }),
     every: () => ({ amount: 5, unit: 'minutes' }),
     sleep: () => ({ amount: 30, unit: 'seconds' }),
-    loop: () => ({ operator: '=', value: null, amount: 1, unit: 'minutes' }),
+    loop: () => ({ until: true, operator: '=', value: null, amount: 1, unit: 'minutes' }),
     // A size on the grid
     group: () => ({ title: '', description: '', width: GRID * 20, height: GRID * 13 }),
 };

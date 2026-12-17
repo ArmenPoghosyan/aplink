@@ -3,14 +3,16 @@
 // holds. The state is the one wired into it, or else the one the block before
 // it compares. While it counts and the state doesn't hold, its Do fires every
 // so often; once the state holds, its Done fires and it stops. It says so when
-// the state holds already, as then there's nothing to repeat. Started again
-// while it repeats, it starts over.
+// the state holds already, as then there's nothing to repeat. Without "until"
+// it repeats on and on while it counts, and has no Done. Started again while
+// it repeats, it starts over.
 import { computed, inject } from 'vue';
 import { Handle, Position, useVueFlow } from '@vue-flow/core';
 import BlockCard from '@/Components/Automations/BlockCard.vue';
 import BlockOutput from '@/Components/Automations/BlockOutput.vue';
 import Comparison from '@/Components/Automations/Comparison.vue';
 import DurationInput from '@/Components/Automations/DurationInput.vue';
+import MdSwitch from '@/Components/MdSwitch.vue';
 import { OPERATORS, compares, duration_text, on_new_state, restarted, use_compared_state, value_text } from '@/composables/use_automations';
 
 defineOptions({ inheritAttrs: false });
@@ -20,7 +22,8 @@ const props = defineProps({
         type: String,
         required: true,
     },
-    // { operator, value, amount, unit }: until the state compares so, a round every amount units
+    // { until, operator, value, amount, unit }: until the state compares so (or on and on
+    // without until), a round every amount units
     data: {
         type: Object,
         required: true,
@@ -32,7 +35,10 @@ const props = defineProps({
 });
 
 const editable = inject('editable');
-const { updateNodeData } = useVueFlow();
+const { updateNodeData, edges, removeEdges } = useVueFlow();
+
+// Saved before it could do without, it has "until"
+const has_until = computed(() => props.data.until !== false);
 
 const { device, ability, is_passed } = use_compared_state(props.id);
 
@@ -40,10 +46,25 @@ const set = (changes) => updateNodeData(props.id, changes);
 
 on_new_state(ability, () => set(restarted(props.data, ability.value)));
 
-const holds_now = computed(() => Boolean(ability.value) && compares(props.data, device.value.state[ability.value.field]));
+const holds_now = computed(
+    () => has_until.value && Boolean(ability.value) && compares(props.data, device.value.state[ability.value.field]),
+);
+
+// Without "until", Done never fires: its wires go too
+const set_until = (until) => {
+    if (!until) {
+        removeEdges(edges.value.filter((edge) => edge.source === props.id && edge.sourceHandle === 'done'));
+    }
+
+    set({ until });
+};
 
 // e.g. "Until Temperature ≥ 20°C"
 const subtitle = computed(() => {
+    if (!has_until.value) {
+        return 'On and on';
+    }
+
     if (!ability.value) {
         return 'Wire a state in';
     }
@@ -59,20 +80,37 @@ const subtitle = computed(() => {
         <Handle id="in" type="target" :position="Position.Left" />
 
         <div class="loop">
-            <div class="loop__label">Repeat until</div>
-            <Comparison
-                :device="device"
-                :ability="ability"
-                :is-passed="is_passed"
-                :operator="data.operator"
-                :value="data.value"
-                :disabled="!editable"
-                @update="set"
-            />
+            <div class="loop__until">
+                <span>Repeat until a state holds</span>
+                <MdSwitch
+                    class="nodrag"
+                    :model-value="has_until"
+                    label="Repeat until a state holds"
+                    :disabled="!editable"
+                    @update:model-value="set_until"
+                />
+            </div>
 
-            <div v-if="holds_now" class="loop__holds">
-                <q-icon name="sym_r_info" size="18px" />
-                It holds already, so there's nothing to repeat. It repeats once it doesn't.
+            <template v-if="has_until">
+                <Comparison
+                    :device="device"
+                    :ability="ability"
+                    :is-passed="is_passed"
+                    :operator="data.operator"
+                    :value="data.value"
+                    :disabled="!editable"
+                    @update="set"
+                />
+
+                <div v-if="holds_now" class="loop__note">
+                    <q-icon name="sym_r_info" size="18px" />
+                    It holds already, so there's nothing to repeat. It repeats once it doesn't.
+                </div>
+            </template>
+
+            <div v-else class="loop__note">
+                <q-icon name="sym_r_all_inclusive" size="18px" />
+                Repeats on and on: from when the board is saved, or while the output wired into it is on.
             </div>
 
             <div class="loop__label">A round every</div>
@@ -80,7 +118,7 @@ const subtitle = computed(() => {
         </div>
 
         <BlockOutput handle="do" name="Do" :when="`every ${duration_text(data)}`" />
-        <BlockOutput handle="done" name="Done" when="once it holds" />
+        <BlockOutput v-if="has_until" handle="done" name="Done" when="once it holds" />
     </BlockCard>
 </template>
 
@@ -92,7 +130,15 @@ const subtitle = computed(() => {
     padding: 4px 16px 8px;
 }
 
-.loop__holds {
+.loop__until {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 14px;
+}
+
+.loop__note {
     display: flex;
     align-items: flex-start;
     gap: 8px;

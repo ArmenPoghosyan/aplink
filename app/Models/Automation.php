@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Services\AutomationRun;
+use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\{BelongsTo, HasMany};
@@ -24,7 +25,7 @@ use Illuminate\Support\Facades\Cache;
  *          {id, type: "set_state", position, data: {devices: [<uuid>, ...], state: {on: true}}},
  *          {id, type: "adjust", position, data: {devices: [<uuid>, ...], by: {brightness: -10}}},
  *          {id, type: "every" or "sleep", position, data: {amount: 5, unit: "minutes"}},
- *          {id, type: "loop", position, data: {operator: ">=", value: 20, amount: 1, unit: "minutes"}},
+ *          {id, type: "loop", position, data: {until: true, operator: ">=", value: 20, amount: 1, unit: "minutes"}},
  *          {id, type: "group", position, data: {title, description, width, height}}]
  * Wires: [{id, source: <block id>, sourceHandle: <output>, target: <block id>, targetHandle: "in"}]
  *        The output is a Device block's state field, "out" (Then) or "else", a Switch
@@ -112,6 +113,28 @@ class Automation extends Model
 	public function timers()
 	{
 		return $this->hasMany(AutomationTimer::class);
+	}
+
+	/**
+	 * Get the channel its open board listens on, to see it at work
+	 *
+	 * @return PrivateChannel
+	 */
+	public function broadcast_channel(): PrivateChannel
+	{
+		return new PrivateChannel("automations.{$this->uuid}");
+	}
+
+	/**
+	 * Get when its waiting blocks fire next: an Every's next time, a Sleep's end, a Loop's next round
+	 *
+	 * @return object ISO 8601 times keyed by the block's id, an object also when there are none
+	 */
+	public function due_times(): object
+	{
+		return (object) $this->timers
+			->mapWithKeys(fn(AutomationTimer $timer) => [$timer->block_id => $timer->due_at->toIso8601String()])
+			->all();
 	}
 
 	/**
@@ -291,7 +314,7 @@ class Automation extends Model
 	{
 		return Cache::rememberForever(self::cache_key($home_id), fn() => self::where('home_id', $home_id)
 			->where('is_enabled', true)
-			->get(['id', 'home_id', 'blocks', 'wires']));
+			->get(['id', 'uuid', 'home_id', 'blocks', 'wires']));
 	}
 
 	/**
@@ -302,6 +325,6 @@ class Automation extends Model
 	 */
 	private static function cache_key(int $home_id): string
 	{
-		return "homes.{$home_id}.automations";
+		return "homes.{$home_id}.enabled_automations";
 	}
 }

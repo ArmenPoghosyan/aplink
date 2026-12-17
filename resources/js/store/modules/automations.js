@@ -1,5 +1,5 @@
 // The automations of the user's homes, each with its board as it was left:
-// blocks, wires, view and grid snap
+// blocks, wires, view and grid snap, and when its waiting blocks fire next
 import axios from 'axios';
 
 const by_name = (a, b) => a.name.localeCompare(b.name);
@@ -33,6 +33,15 @@ export default {
             }
 
             state.automations.sort(by_name);
+        },
+
+        // { uuid, timers: { <block id>: <ISO time> } }, as its board at work is told
+        set_timers(state, { uuid, timers }) {
+            const automation = state.automations.find((existing) => existing.uuid === uuid);
+
+            if (automation) {
+                automation.timers = timers;
+            }
         },
 
         remove(state, uuid) {

@@ -2,11 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Events\AutomationRan;
 use App\Helpers\Consts;
 use App\Models\{Automation, AutomationTimer, Board, BoardChannel, Device, Home, User};
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\{DB, Event};
 use Illuminate\Support\Str;
 use PhpMqtt\Client\Facades\MQTT;
 use Tests\TestCase;
@@ -471,6 +472,58 @@ class AutomationTest extends TestCase
         }
     }
 
+    public function test_a_loop_without_until_repeats_on_and_on_while_it_counts(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-17 10:00:00'));
+        $this->lamp->save_states(['brightness' => 50]);
+
+        // While it's warm, the lamp 10 dimmer every 5 seconds
+        $automation = $this->flat->automations()->create(['name' => 'Dim while warm', ...$this->board_of([
+            $this->block('thermometer', 'device', ['device' => $this->sensor->uuid]),
+            $this->block('warm', 'condition', ['operator' => '>', 'value' => 25]),
+            $this->block('dimming', 'loop', ['until' => false, 'amount' => 5, 'unit' => 'seconds']),
+            $this->block('dimmer', 'adjust', ['devices' => [$this->lamp->uuid], 'by' => ['brightness' => -10]]),
+        ], [
+            ['thermometer', 'temperature', 'warm'],
+            ['warm', 'out', 'dimming'],
+            ['dimming', 'do', 'dimmer'],
+        ])]);
+
+        MQTT::shouldReceive('publish')->twice();
+
+        $this->sensor->save_states(['temperature' => 26]);
+        $this->assertSame(40, $this->lamp->fresh()->get_states()['brightness']);
+
+        $this->travel(5)->seconds();
+        AutomationTimer::go_off_due();
+        $this->assertSame(30, $this->lamp->fresh()->get_states()['brightness']);
+
+        // No longer warm: it stops
+        $this->sensor->save_states(['temperature' => 20]);
+        $this->assertSame(0, $automation->timers()->count());
+    }
+
+    public function test_a_loop_with_nothing_before_it_repeats_from_when_the_board_is_saved(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-17 10:00:00'));
+
+        MQTT::shouldReceive('publish')->once();
+
+        $automation = $this->flat->automations()->create(['name' => 'Keep it on', ...$this->board_of([
+            $this->block('keep', 'loop', ['until' => false, 'amount' => 1, 'unit' => 'minutes']),
+            $this->block('lamp_on', 'set_state', ['device' => $this->lamp->uuid, 'state' => ['on_off' => true]]),
+        ], [
+            ['keep', 'do', 'lamp_on'],
+        ])]);
+
+        $this->assertTrue($this->lamp->fresh()->get_states()['on_off']);
+        $this->assertEquals(now()->addMinute(), $automation->timers()->value('due_at'));
+
+        // Switched off, it stops
+        $automation->update(['is_enabled' => false]);
+        $this->assertSame(0, $automation->timers()->count());
+    }
+
     public function test_blocks_can_change_the_same_device_but_each_takes_it_once(): void
     {
         $automation = $this->flat->automations()->create(['name' => 'Fade out']);
@@ -614,6 +667,38 @@ class AutomationTest extends TestCase
         $this->travel(30)->seconds();
         AutomationTimer::go_off_due();
         $this->assertTrue($this->lamp->fresh()->get_states()['on_off']);
+    }
+
+    public function test_an_automation_at_work_tells_its_open_board_what_acted_and_what_waits(): void
+    {
+        Event::fake([AutomationRan::class]);
+        $this->travelTo(Carbon::parse('2026-12-17 10:00:00'));
+
+        // Warm: the lamp on, and a minute later off
+        $board = $this->warm_board();
+        $board['blocks'][] = $this->block('a_minute', 'sleep', ['amount' => 1, 'unit' => 'minutes']);
+        $board['blocks'][] = $this->block('lamp_off', 'set_state', ['device' => $this->lamp->uuid, 'state' => ['on_off' => false]]);
+        $board['wires'][] = ['id' => 'w3', 'source' => 'lamp_on', 'sourceHandle' => 'out', 'target' => 'a_minute', 'targetHandle' => 'in'];
+        $board['wires'][] = ['id' => 'w4', 'source' => 'a_minute', 'sourceHandle' => 'out', 'target' => 'lamp_off', 'targetHandle' => 'in'];
+        $automation = $this->flat->automations()->create(['name' => 'Warm evening', ...$board]);
+
+        MQTT::shouldReceive('publish')->once();
+
+        // Not warm: nothing acted, nothing told
+        $this->sensor->save_states(['temperature' => 20]);
+        Event::assertNotDispatched(AutomationRan::class);
+
+        $this->sensor->save_states(['temperature' => 26]);
+
+        Event::assertDispatched(AutomationRan::class, function (AutomationRan $event) use ($automation) {
+            $told = $event->broadcastWith();
+
+            return $event->broadcastOn()[0]->name === "private-automations.{$automation->uuid}"
+                && $event->broadcastAs() === 'automation.ran'
+                && collect($told['acted'])->sort()->values()->all() === ['a_minute', 'lamp_on', 'thermometer', 'warm']
+                && collect($told['passed'])->sort()->values()->all() === ['lamp_on.out', 'thermometer.temperature', 'warm.out']
+                && $told['timers'] == (object) ['a_minute' => now()->addMinute()->toIso8601String()];
+        });
     }
 
     public function test_a_switched_off_automation_does_nothing(): void

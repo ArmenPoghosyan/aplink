@@ -60,12 +60,14 @@ class SaveAutomationRequest extends FormRequest
 			'blocks.*.position'		=> 'required|array:x,y',
 			'blocks.*.position.x'	=> 'required|numeric',
 			'blocks.*.position.y'	=> 'required|numeric',
-			'blocks.*.data'			=> 'present|array:device,devices,operator,value,cases,state,by,amount,unit,title,description,width,height',
+			'blocks.*.data'			=> 'present|array:device,devices,until,operator,value,cases,state,by,amount,unit,title,description,width,height',
 			//* A Device block shows one of the home's devices. A Set State or an Adjust block changes the
 			//* same states on some of them, maybe none yet (a Set State saved before it could take more
 			//* has a device instead).
 			'blocks.*.data.device'	=> ['nullable', 'required_if:blocks.*.type,device', 'string', Rule::in($devices->keys())],
 			'blocks.*.data.devices'		=> 'nullable|array|max:50',
+			//* Whether a Loop repeats until its state holds, or on and on
+			'blocks.*.data.until'		=> 'nullable|boolean',
 			'blocks.*.data.operator'	=> ['nullable', Rule::in(Automation::OPERATORS)],
 			'blocks.*.data.value'	=> ['nullable', $this->switch_or_number(...)],
 			//* A Switch's cases, each with an output of its own

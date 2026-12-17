@@ -60,6 +60,22 @@ export function connect({ key, host, port, scheme }, on_reconnect) {
     });
 }
 
+// Listens on one more channel while a page needs it, apart from those followed,
+// e.g. an automation's board at work. Gives what stops listening.
+export function listen(name, handlers) {
+    if (!echo) {
+        return () => {};
+    }
+
+    const channel = echo.private(name);
+
+    for (const [event, handler] of Object.entries(handlers)) {
+        channel.listen(`.${event}`, handler);
+    }
+
+    return () => echo.leave(name);
+}
+
 // Listens on exactly the given channels, and leaves the others. Each push
 // goes to handlers[its name], e.g. handlers['device.state'](data).
 export function follow(channel_names, handlers) {

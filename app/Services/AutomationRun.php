@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Events\AutomationRan;
 use App\Models\{Ability, Automation, AutomationTimer, Device};
 use Illuminate\Support\Collection;
 
@@ -27,10 +28,11 @@ use Illuminate\Support\Collection;
  * State sets its devices' states and fires on, an Adjust raises or lowers them by
  * an amount and fires on, a Sleep waits and fires on. A Loop repeats: while it
  * counts and its state is known and doesn't hold, its Do fires every so often, and
- * once the state holds, its Done. It starts the moment it has to repeat, or once
- * its board is saved or a state it reads changes while it has to and isn't. So
- * "every 5 seconds, lower the brightness by 10, until it's 0" is a Loop whose Do
- * is wired into an Adjust.
+ * once the state holds, its Done. One without "until" repeats on and on while it
+ * counts, and has no Done. It starts the moment it has to repeat, or once its board
+ * is saved or a state it reads changes while it has to and isn't. So "every 5
+ * seconds, lower the brightness by 10, until it's 0" is a Loop whose Do is wired
+ * into an Adjust.
  *
  * Blocks that fire (an Every on the clock, a Sleep, a Set State, an Adjust, a Loop) make the
  * deciding block they fire into check right then, and fire its output that's on.
@@ -38,6 +40,9 @@ use Illuminate\Support\Collection;
  * "every hour, if the soil is dry, water it".
  *
  * A Sleep or a Loop started again while it waits starts over.
+ *
+ * A run in which blocks acted tells the automation's open board which, and along which
+ * outputs it went (see AutomationRan).
  */
 class AutomationRun
 {
@@ -72,6 +77,11 @@ class AutomationRun
 
 	//* The outputs fired, as "<block id>.<output>". Each fires once a run, so a ring of blocks ends.
 	private array $fired = [];
+
+	//* For the open board: the blocks that acted, keyed by id, and the outputs the run went along,
+	//* keyed as "<block id>.<output>"
+	private array $acted = [];
+	private array $passed = [];
 
 	public function __construct(private Automation $automation)
 	{
@@ -112,6 +122,20 @@ class AutomationRun
 
 			foreach (array_diff($is[$id], $was[$id]) as $output) {
 				$this->run_after($id, $output);
+			}
+		}
+
+		//* What set it off: the device's changed states, wired into the blocks that acted
+		foreach ($this->wires as $wire) {
+			$source = $this->block($wire['source'] ?? null);
+
+			if (
+				isset($this->acted[$wire['target'] ?? ''])
+				&& $this->is_type($source, ['device'])
+				&& ($source['data']['device'] ?? null) === $device->uuid
+				&& $changed->has($wire['sourceHandle'] ?? '')
+			) {
+				$this->pass($source['id'], $wire['sourceHandle']);
 			}
 		}
 
@@ -166,6 +190,8 @@ class AutomationRun
 	 */
 	private function run_after(string $id, string $output): void
 	{
+		$this->pass($id, $output);
+
 		foreach ($this->wires_from($id, $output) as $wire) {
 			$next = $this->block($wire['target'] ?? null);
 
@@ -189,6 +215,7 @@ class AutomationRun
 		}
 
 		$this->fired["{$id}.{$output}"] = true;
+		$this->pass($id, $output);
 
 		foreach ($this->wires_from($id, $output) as $wire) {
 			$this->reach($this->block($wire['target'] ?? null));
@@ -203,6 +230,10 @@ class AutomationRun
 	 */
 	private function reach(?array $block): void
 	{
+		if ($block) {
+			$this->acted[$block['id']] = true;
+		}
+
 		switch ($block['type'] ?? null) {
 			case 'set_state':
 				$this->set_state($block);
@@ -289,7 +320,7 @@ class AutomationRun
 	 */
 	private function loop_round(array $loop): void
 	{
-		if ($this->holds($loop)) {
+		if (self::has_until($loop) && $this->holds($loop)) {
 			$this->done[$loop['id']] = true;
 			$this->fire($loop['id'], 'done');
 
@@ -317,20 +348,35 @@ class AutomationRun
 		}
 
 		//* Only a Loop that's repeating has a round to come
-		if ($was && !$is && $this->automation->timers()->where('block_id', $loop['id'])->delete() && $this->holds($loop)) {
+		if ($was && !$is && $this->automation->timers()->where('block_id', $loop['id'])->delete() && self::has_until($loop) && $this->holds($loop)) {
 			$this->fire($loop['id'], 'done');
 		}
 	}
 
 	/**
-	 * Check whether a Loop has to repeat: it counts, and its state is known and doesn't hold
+	 * Check whether a Loop has to repeat: it counts, and its state is known and doesn't hold,
+	 * or it has no "until"
 	 *
 	 * @param array $loop
 	 * @return bool
 	 */
 	private function repeats(array $loop): bool
 	{
-		return $this->counts($loop, [$loop['id']]) && $this->state_of($loop) !== null && !$this->holds($loop);
+		return $this->counts($loop, [$loop['id']])
+			&& (!self::has_until($loop) || ($this->state_of($loop) !== null && !$this->holds($loop)));
+	}
+
+	/**
+	 * Check whether a Loop repeats until its state holds, rather than on and on
+	 *
+	 * Saved before it could do without, it has "until".
+	 *
+	 * @param array $loop
+	 * @return bool
+	 */
+	private static function has_until(array $loop): bool
+	{
+		return ($loop['data']['until'] ?? true) !== false;
 	}
 
 	/**
@@ -373,6 +419,24 @@ class AutomationRun
 		if ($this->states) {
 			$this->automation->set_states($this->states);
 		}
+
+		//* After the states, as the runs they set off may change the timers too
+		if ($this->acted) {
+			broadcast(new AutomationRan($this->automation->load('timers'), array_keys($this->acted), array_keys($this->passed)));
+		}
+	}
+
+	/**
+	 * Note that a block acted and passed what it did along one of its outputs, for the open board
+	 *
+	 * @param string $id
+	 * @param string $output
+	 * @return void
+	 */
+	private function pass(string $id, string $output): void
+	{
+		$this->acted[$id] = true;
+		$this->passed["{$id}.{$output}"] = true;
 	}
 
 	/**
