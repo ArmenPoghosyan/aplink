@@ -557,7 +557,7 @@ function add_group() {
                 </q-btn>
                 <q-btn unelevated rounded no-caps class="btn-tonal" icon="sym_r_bolt" label="Set State" @click="add_block('set_state')" />
                 <q-btn unelevated rounded no-caps class="btn-tonal" icon="sym_r_exposure" label="Adjust" @click="add_block('adjust')">
-                    <q-tooltip>Raise or lower a number, like a brightness, by an amount</q-tooltip>
+                    <q-tooltip>Raise or lower a number, like a brightness, or toggle on and off</q-tooltip>
                 </q-btn>
                 <q-btn unelevated rounded no-caps class="btn-tonal" icon="sym_r_crop_free" label="Group" @click="add_group">
                     <q-tooltip>Outline the picked blocks with a title and a description</q-tooltip>

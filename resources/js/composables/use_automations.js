@@ -73,8 +73,9 @@ export function compares({ operator, value }, now) {
     }
 }
 
-// A number that's set, not only read, which an Adjust block raises or lowers: a brightness
-export const is_adjustable = (ability) => ability.control.type === 'slider';
+// What an Adjust block changes: a number that's set, not only read (a brightness),
+// which it raises or lowers, or an on and off, which it toggles
+export const is_adjustable = (ability) => ['slider', 'toggle'].includes(ability.control.type);
 
 // The kind of value a state holds, as a Device block names it
 export function value_type(ability) {
@@ -138,8 +139,8 @@ export const block_defaults = {
     or: () => ({}),
     not: () => ({}),
     set_state: () => ({ devices: [], state: {} }),
-    // By how much each state changes, e.g. { brightness: -10 }
-    adjust: () => ({ devices: [], by: {} }),
+    // By how much each number changes, e.g. { brightness: -10 }, and the on and offs it toggles
+    adjust: () => ({ devices: [], by: {}, toggle: [] }),
     every: () => ({ amount: 5, unit: 'minutes' }),
     sleep: () => ({ amount: 30, unit: 'seconds' }),
     loop: () => ({ until: true, operator: '=', value: null, amount: 1, unit: 'minutes' }),

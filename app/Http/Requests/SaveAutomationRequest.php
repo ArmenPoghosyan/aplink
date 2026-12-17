@@ -60,7 +60,7 @@ class SaveAutomationRequest extends FormRequest
 			'blocks.*.position'		=> 'required|array:x,y',
 			'blocks.*.position.x'	=> 'required|numeric',
 			'blocks.*.position.y'	=> 'required|numeric',
-			'blocks.*.data'			=> 'present|array:device,devices,until,operator,value,cases,state,by,amount,unit,title,description,width,height',
+			'blocks.*.data'			=> 'present|array:device,devices,until,operator,value,cases,state,by,toggle,amount,unit,title,description,width,height',
 			//* A Device block shows one of the home's devices. A Set State or an Adjust block changes the
 			//* same states on some of them, maybe none yet (a Set State saved before it could take more
 			//* has a device instead).
@@ -78,6 +78,7 @@ class SaveAutomationRequest extends FormRequest
 			'blocks.*.data.cases.*.value'		=> ['nullable', $this->switch_or_number(...)],
 			'blocks.*.data.state'	=> 'nullable|array',
 			'blocks.*.data.by'		=> 'nullable|array',
+			'blocks.*.data.toggle'	=> 'nullable|array',
 			//* How often an Every block fires, how long a Sleep waits, how long a Loop waits between rounds
 			'blocks.*.data.amount'	=> 'nullable|required_if:blocks.*.type,every,sleep,loop|integer|between:1,999',
 			'blocks.*.data.unit'	=> ['nullable', 'required_if:blocks.*.type,every,sleep,loop', Rule::in(array_keys(Automation::UNITS))],
@@ -142,7 +143,8 @@ class SaveAutomationRequest extends FormRequest
 	 * Get the rules of the devices each block sent changes, and of the states it changes: those its devices have
 	 *
 	 * A Set State block sets them to values, an Adjust block raises or lowers its devices'
-	 * numbers (a brightness...) by an amount, at most from one end of the state to the other.
+	 * numbers (a brightness...) by an amount, at most from one end of the state to the other,
+	 * and toggles their on and offs.
 	 *
 	 * @param mixed $blocks
 	 * @param Collection<string, Device> $devices the home's, keyed by uuid
@@ -169,7 +171,7 @@ class SaveAutomationRequest extends FormRequest
 
 			$rules = [...$rules, ...match ($block['type'] ?? null) {
 				'set_state'	=> UpdateDeviceStateRequest::state_rules($picked, "blocks.{$index}.data.state", required: false),
-				'adjust'	=> self::adjust_rules($picked, "blocks.{$index}.data.by"),
+				'adjust'	=> self::adjust_rules($picked, "blocks.{$index}.data"),
 				default		=> [],
 			}];
 		}
@@ -178,25 +180,30 @@ class SaveAutomationRequest extends FormRequest
 	}
 
 	/**
-	 * Get the rules of what an Adjust block changes: by how much each number its devices have changes
+	 * Get the rules of what an Adjust block changes: by how much each number its devices have
+	 * changes ("by"), and which of their on and offs it toggles ("toggle")
 	 *
 	 * @param Collection<int, Device> $devices
-	 * @param string $key
+	 * @param string $key the block's data
 	 * @return array<string, array<mixed>>
 	 */
 	private static function adjust_rules(Collection $devices, string $key): array
 	{
-		$numbers = $devices->flatMap(fn(Device $device) => $device->abilities)
+		$states		= $devices->flatMap(fn(Device $device) => $device->abilities)
 			->map(fn(Ability $ability) => config("device.abilities.{$ability->id}"))
-			->filter(fn(?array $config) => ($config['control']['type'] ?? null) === 'slider')
 			->keyBy('field');
+		$numbers	= $states->filter(fn(?array $config) => ($config['control']['type'] ?? null) === 'slider');
+		$switches	= $states->filter(fn(?array $config) => ($config['control']['type'] ?? null) === 'toggle');
 
-		$rules = [$key => ['nullable', 'array:' . $numbers->keys()->implode(',')]];
+		$rules = [
+			"{$key}.by"			=> ['nullable', 'array:' . $numbers->keys()->implode(',')],
+			"{$key}.toggle.*"	=> ['string', 'distinct', Rule::in($switches->keys())],
+		];
 
 		foreach ($numbers as $field => $config) {
 			$range = isset($config['min'], $config['max']) ? $config['max'] - $config['min'] : null;
 
-			$rules["{$key}.{$field}"] = [
+			$rules["{$key}.by.{$field}"] = [
 				'sometimes',
 				in_array($config['type'], ['int', 'integer'], true) ? 'integer' : 'numeric',
 				'not_in:0',

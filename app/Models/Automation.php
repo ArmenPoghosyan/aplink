@@ -23,7 +23,7 @@ use Illuminate\Support\Facades\Cache;
  *          {id, type: "switch", position, data: {cases: [{id, operator: "<", value: 16}, ...]}},
  *          {id, type: "and", "or" or "not", position, data: {}},
  *          {id, type: "set_state", position, data: {devices: [<uuid>, ...], state: {on: true}}},
- *          {id, type: "adjust", position, data: {devices: [<uuid>, ...], by: {brightness: -10}}},
+ *          {id, type: "adjust", position, data: {devices: [<uuid>, ...], by: {brightness: -10}, toggle: ["on_off"]}},
  *          {id, type: "every" or "sleep", position, data: {amount: 5, unit: "minutes"}},
  *          {id, type: "loop", position, data: {until: true, operator: ">=", value: 20, amount: 1, unit: "minutes"}},
  *          {id, type: "group", position, data: {title, description, width, height}}]

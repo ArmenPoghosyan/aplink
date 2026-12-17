@@ -503,6 +503,46 @@ class AutomationTest extends TestCase
         $this->assertSame(0, $automation->timers()->count());
     }
 
+    public function test_a_loop_into_an_adjust_that_toggles_blinks_the_lamp(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-17 10:00:00'));
+        $this->lamp->save_states(['on_off' => true]);
+        $automation = $this->flat->automations()->create(['name' => 'Blink']);
+
+        $board = $this->board_of([
+            $this->block('blinking', 'loop', ['until' => false, 'amount' => 1, 'unit' => 'seconds']),
+            $this->block('flip', 'adjust', ['devices' => [$this->lamp->uuid], 'by' => [], 'toggle' => ['on_off']]),
+        ], [
+            ['blinking', 'do', 'flip'],
+        ]);
+
+        MQTT::shouldReceive('publish')->times(3);
+
+        // Off right away, then on and off again a second apart
+        $this->actingAs($this->ann)
+            ->patchJson(route('automations.update', $automation), $board)
+            ->assertOk()
+            ->assertJsonPath('automation.blocks.1.data.toggle', ['on_off']);
+
+        foreach ([false, true, false] as $round => $on) {
+            if ($round) {
+                $this->travel(1)->seconds();
+                AutomationTimer::go_off_due();
+            }
+
+            $this->assertSame($on, $this->lamp->fresh()->get_states()['on_off']);
+        }
+
+        // Only an on and off the devices have, once
+        foreach ([['brightness'], ['temperature'], ['on_off', 'on_off']] as $toggle) {
+            $board['blocks'][1]['data']['toggle'] = $toggle;
+
+            $this->actingAs($this->ann)
+                ->patchJson(route('automations.update', $automation), $board)
+                ->assertJsonValidationErrors('blocks.1.data.toggle.' . (count($toggle) - 1));
+        }
+    }
+
     public function test_a_loop_with_nothing_before_it_repeats_from_when_the_board_is_saved(): void
     {
         $this->travelTo(Carbon::parse('2026-12-17 10:00:00'));

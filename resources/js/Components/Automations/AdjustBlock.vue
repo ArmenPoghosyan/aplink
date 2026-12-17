@@ -1,10 +1,11 @@
 <script setup>
-// Raises or lowers numbers on some of the home's devices, like a brightness,
-// by an amount, from what each device has, each time a block fires into it;
-// then fires on. A value stays within its state's bounds: a brightness lowered
-// by 10 from 5 is 0. There's a row for each number any of them has: ticked,
-// it's lowered (−) or raised (+) by the amount at the row's end. Wired from a
-// Loop's Do, it dims a light step by step until it's dark.
+// Changes states of some of the home's devices from what each device has, each
+// time a block fires into it; then fires on. A number (a brightness) is lowered
+// (−) or raised (+) by an amount, and stays within its bounds: a brightness
+// lowered by 10 from 5 is 0. An on and off (power) is toggled: each device goes
+// the other way from where it is. It starts with no changes: Add a change lists
+// what any of the devices has, and each one added is a row. Wired from a Loop's
+// Do, it dims a light step by step, or makes it blink.
 import { computed, inject } from 'vue';
 import { Handle, Position, useVueFlow } from '@vue-flow/core';
 import { useStore } from 'vuex';
@@ -22,7 +23,7 @@ const props = defineProps({
         type: String,
         required: true,
     },
-    // { devices: [uuid], by: { brightness: -10 } }: below 0 lowers, above raises
+    // { devices: [uuid], by: { brightness: -10 }, toggle: ['on_off'] }: below 0 lowers, above raises
     data: {
         type: Object,
         required: true,
@@ -43,8 +44,13 @@ const editable = inject('editable');
 const { updateNodeData } = useVueFlow();
 
 const find_device = (uuid) => store.getters['devices/find'](uuid);
-const numbers_of = (device) => device_controls(device, store.state.catalog.abilities).filter(is_adjustable);
-const has_numbers = (device) => numbers_of(device).length > 0;
+const changeable = (device) => device_controls(device, store.state.catalog.abilities).filter(is_adjustable);
+const has_changeable = (device) => changeable(device).length > 0;
+
+const is_toggle = (ability) => ability.control.type === 'toggle';
+
+// Saved before it could toggle, it has no toggle
+const toggled = computed(() => props.data.toggle ?? []);
 
 const devices = computed(() => props.data.devices.map(find_device).filter(Boolean));
 
@@ -56,48 +62,65 @@ const subtitle = computed(() => {
     return devices.value.length === 1 ? devices.value[0].name : `${devices.value.length} devices`;
 });
 
-// The numbers any of them has
-const rows = computed(() => {
-    const rows = new Map();
+// What any of them has that can change, in the order the devices have it
+const changes = computed(() => {
+    const changes = new Map();
 
     for (const device of devices.value) {
-        for (const ability of numbers_of(device)) {
-            rows.set(ability.field, ability);
+        for (const ability of changeable(device)) {
+            changes.set(ability.field, ability);
         }
     }
 
-    return [...rows.values()];
+    return [...changes.values()];
 });
 
-// Other devices keep only the numbers some of them still have
+const is_set = (ability) => (is_toggle(ability) ? toggled.value.includes(ability.field) : ability.field in props.data.by);
+
+// Those it makes, and those it can add
+const rows = computed(() => changes.value.filter(is_set));
+const addable = computed(() => changes.value.filter((ability) => !is_set(ability)));
+
+// Other devices keep only the changes some of them can still make
 function pick_devices(uuids) {
     const fields = new Set(
         uuids
             .map(find_device)
             .filter(Boolean)
-            .flatMap((device) => numbers_of(device).map((ability) => ability.field)),
+            .flatMap((device) => changeable(device).map((ability) => ability.field)),
     );
     const by = Object.fromEntries(Object.entries(props.data.by).filter(([field]) => fields.has(field)));
+    const toggle = toggled.value.filter((field) => fields.has(field));
 
-    updateNodeData(props.id, { devices: uuids, by }, { replace: true });
+    updateNodeData(props.id, { devices: uuids, by, toggle }, { replace: true });
 }
 
 // From one end of the state to the other at most, e.g. 100 for a brightness
 const range_of = (ability) => (ability.min !== undefined && ability.max !== undefined ? ability.max - ability.min : null);
 
-const is_set = (ability) => ability.field in props.data.by;
 const sign_of = (ability) => (props.data.by[ability.field] < 0 ? -1 : 1);
 const amount_of = (ability) => Math.abs(props.data.by[ability.field]);
 
 const set_by = (ability, by) => updateNodeData(props.id, { by: { ...props.data.by, [ability.field]: by } });
 
-// Ticked, it starts lowering by a tenth of the state's range, e.g. 10 for a brightness
-const toggle = (ability, included) => {
-    const { [ability.field]: removed, ...rest } = props.data.by;
-    const step = Math.max(1, Math.round((range_of(ability) ?? 10) / 10));
+// A number added starts lowering by a tenth of its range, e.g. 10 for a brightness
+function add_change(ability) {
+    if (is_toggle(ability)) {
+        updateNodeData(props.id, { toggle: [...toggled.value, ability.field] });
+    } else {
+        set_by(ability, -Math.max(1, Math.round((range_of(ability) ?? 10) / 10)));
+    }
+}
 
-    updateNodeData(props.id, { by: included ? { ...rest, [ability.field]: -step } : rest });
-};
+function remove_change(ability) {
+    if (is_toggle(ability)) {
+        updateNodeData(props.id, { toggle: toggled.value.filter((field) => field !== ability.field) });
+    } else {
+        const { [ability.field]: removed, ...rest } = props.data.by;
+
+        updateNodeData(props.id, { by: rest });
+    }
+}
 
 // A whole number for a whole state, at most the range. While the field is empty, it keeps the last one.
 const set_amount = (ability, text) => {
@@ -117,24 +140,23 @@ const set_amount = (ability, text) => {
         <div class="adjust">
             <DevicesPicker
                 :model-value="data.devices"
-                :allows="has_numbers"
+                :allows="has_changeable"
                 :disabled="!editable"
                 @update:model-value="pick_devices"
             />
         </div>
 
+        <!-- The same height each, whatever the change -->
         <div v-if="rows.length" class="adjust__rows">
             <div v-for="ability in rows" :key="ability.field" class="adjust__row">
-                <q-checkbox
-                    class="nodrag adjust__name"
-                    dense
-                    :model-value="is_set(ability)"
-                    :label="ability.control.label"
-                    :disable="!editable"
-                    @update:model-value="toggle(ability, $event)"
-                />
+                <span class="adjust__name">{{ ability.control.label }}</span>
 
-                <div v-if="is_set(ability)" class="adjust__by">
+                <span v-if="is_toggle(ability)" class="adjust__toggle">
+                    <q-icon name="sym_r_sync_alt" size="18px" />
+                    Toggle
+                </span>
+
+                <div v-else class="adjust__by">
                     <SegmentedButtons
                         class="adjust__sign"
                         :options="SIGNS"
@@ -159,7 +181,34 @@ const set_amount = (ability, text) => {
                         @update:model-value="set_amount(ability, $event)"
                     />
                 </div>
+
+                <q-btn
+                    v-if="editable"
+                    class="nodrag"
+                    flat
+                    round
+                    dense
+                    size="sm"
+                    icon="sym_r_close"
+                    :aria-label="`Don't change ${ability.control.label}`"
+                    @click="remove_change(ability)"
+                />
             </div>
+        </div>
+
+        <div v-if="editable && addable.length" class="adjust__add">
+            <q-btn class="nodrag" flat rounded dense no-caps icon="sym_r_add" label="Add a change">
+                <q-menu anchor="bottom left" self="top left">
+                    <q-list dense>
+                        <q-item v-for="ability in addable" :key="ability.field" v-close-popup clickable @click="add_change(ability)">
+                            <q-item-section>
+                                <q-item-label>{{ ability.control.label }}</q-item-label>
+                                <q-item-label caption>{{ is_toggle(ability) ? 'Toggle on and off' : 'Raise or lower' }}</q-item-label>
+                            </q-item-section>
+                        </q-item>
+                    </q-list>
+                </q-menu>
+            </q-btn>
         </div>
 
         <BlockOutput handle="out" name="Then" when="once changed" />
@@ -175,17 +224,29 @@ const set_amount = (ability, text) => {
     padding: 0 16px 4px;
 }
 
-/* All the same height, ticked or not */
 .adjust__row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 8px;
     height: 48px;
 }
 
+/* Pushes the change and the remove button to the row's end */
 .adjust__name {
+    flex: 1;
     min-width: 0;
+    overflow: hidden;
+    font-size: 14px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.adjust__toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+    font-weight: 500;
 }
 
 .adjust__by {
@@ -195,10 +256,14 @@ const set_amount = (ability, text) => {
 }
 
 .adjust__sign {
-    width: 64px;
+    width: 60px;
 }
 
 .adjust__amount {
-    width: 76px;
+    width: 68px;
+}
+
+.adjust__add {
+    padding: 0 12px;
 }
 </style>

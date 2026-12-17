@@ -26,7 +26,7 @@ use Illuminate\Support\Collection;
  *
  * The moment an output turns on, the blocks after it that do something run: a Set
  * State sets its devices' states and fires on, an Adjust raises or lowers them by
- * an amount and fires on, a Sleep waits and fires on. A Loop repeats: while it
+ * an amount or toggles them and fires on, a Sleep waits and fires on. A Loop repeats: while it
  * counts and its state is known and doesn't hold, its Do fires every so often, and
  * once the state holds, its Done. One without "until" repeats on and on while it
  * counts, and has no Done. It starts the moment it has to repeat, or once its board
@@ -288,11 +288,13 @@ class AutomationRun
 	}
 
 	/**
-	 * Raise or lower the states an Adjust block changes on its devices, and fire on
+	 * Raise or lower the numbers an Adjust block changes on its devices, toggle its on
+	 * and offs, and fire on
 	 *
 	 * Each value changes from what the device has, or from what this run sets it to
-	 * already, and stays within the state's bounds: a brightness lowered by 10 from 5
-	 * is 0. A device that hasn't had the state yet is left as it is.
+	 * already. A number stays within the state's bounds: a brightness lowered by 10
+	 * from 5 is 0. Each device toggles from its own: a lamp that's on goes off while
+	 * one that's off goes on. A device that hasn't had the state yet is left as it is.
 	 *
 	 * @param array $block
 	 * @return void
@@ -305,6 +307,14 @@ class AutomationRun
 
 				if (is_numeric($value) && is_numeric($by)) {
 					$this->states[$uuid][$field] = Ability::within_bounds($field, $value + $by);
+				}
+			}
+
+			foreach ($block['data']['toggle'] ?? [] as $field) {
+				$value = $this->states[$uuid][$field] ?? $this->value_of($uuid, $field);
+
+				if ($value !== null) {
+					$this->states[$uuid][$field] = !$value;
 				}
 			}
 		}
