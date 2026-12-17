@@ -236,11 +236,16 @@ const status_text = computed(() => {
     }[status.value];
 });
 
-// A condition compares one state: a new wire into it takes the old one's place
+// A condition compares one state: a new state wired into it takes the old
+// one's place. What fires into it adds to the rest.
+const is_device = (id) => findNode(id)?.type === 'device';
+
 onConnect((connection) => {
-    if (findNode(connection.target)?.type === 'condition') {
+    if (findNode(connection.target)?.type === 'condition' && is_device(connection.source)) {
         removeEdges(
-            getHandleConnections({ nodeId: connection.target, type: 'target', id: 'in' }).map(({ edgeId }) => edgeId),
+            getHandleConnections({ nodeId: connection.target, type: 'target', id: 'in' })
+                .filter(({ source }) => is_device(source))
+                .map(({ edgeId }) => edgeId),
         );
     }
 

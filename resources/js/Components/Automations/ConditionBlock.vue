@@ -1,8 +1,10 @@
 <script setup>
 // A condition on an automation's board: the device state wired into it is
 // compared with a value. The moment that turns true its Then output fires,
-// the moment it turns false its Else output. Numbers compare with =, ≠, >, <,
-// ≥ and ≤; on or off, choices and colours with = and ≠.
+// the moment it turns false its Else output. With another block firing into
+// it, e.g. another condition's Else ("else if"), it checks only when that one
+// fires instead: Then if it's true at that moment, Else if not. Numbers
+// compare with =, ≠, >, <, ≥ and ≤; on or off, choices and colours with = and ≠.
 import { computed, inject, watch } from 'vue';
 import { Handle, Position, useNodeConnections, useVueFlow } from '@vue-flow/core';
 import { useStore } from 'vuex';
@@ -34,12 +36,15 @@ const store = useStore();
 const editable = inject('editable');
 const { findNode, updateNodeData } = useVueFlow();
 
-// The device state wired in, if any
-const input = useNodeConnections({ handleType: 'target', handleId: 'in' });
+// What's wired in: the device state it compares, and blocks that fire into it
+const inputs = useNodeConnections({ handleType: 'target', handleId: 'in' });
 
-const field = computed(() => input.value[0]?.sourceHandle ?? null);
+const state_input = computed(() => inputs.value.find((input) => findNode(input.source)?.type === 'device'));
+const checks_when_fired = computed(() => inputs.value.length > (state_input.value ? 1 : 0));
+
+const field = computed(() => state_input.value?.sourceHandle ?? null);
 const device = computed(() => {
-    const source = input.value[0] && findNode(input.value[0].source);
+    const source = state_input.value && findNode(state_input.value.source);
 
     return source ? store.getters['devices/find'](source.data.device) : null;
 });
@@ -97,11 +102,13 @@ watch(field, (now) => {
                     @update:model-value="set({ value: $event })"
                 />
             </template>
+
+            <div v-if="checks_when_fired" class="condition__now">Checks each time a block fires into it.</div>
         </div>
 
         <!-- "out" is Then's id since before Else -->
-        <BlockOutput handle="out" name="Then" when="turns true" />
-        <BlockOutput handle="else" name="Else" when="turns false" />
+        <BlockOutput handle="out" name="Then" :when="checks_when_fired ? 'is true' : 'turns true'" />
+        <BlockOutput handle="else" name="Else" :when="checks_when_fired ? 'is false' : 'turns false'" />
     </BlockCard>
 </template>
 

@@ -25,7 +25,8 @@ export const UNITS = [
 ];
 
 // The blocks that are true or false. Wired into an AND or an OR, they tell it
-// whether they are; the others fire into it, so it checks right then.
+// whether they are; the others fire into it, so it checks right then. Into a
+// Condition, all but the device state it compares fire.
 export const TRUTH_BLOCKS = ['condition', 'and', 'or'];
 
 // How long an Every or a Sleep block counts, e.g. "5 minutes", "1 hour"
@@ -106,10 +107,11 @@ export const block_id = (type) => `${type}-${Date.now().toString(36)}${Math.rand
 
 // The blocks that fire out, and those that take what's fired into them
 const FIRE_OUT = ['condition', 'and', 'or', 'every', 'set_state', 'sleep'];
-const TAKE_IN = ['and', 'or', 'set_state', 'sleep'];
+const TAKE_IN = ['condition', 'and', 'or', 'set_state', 'sleep'];
 
-// A device's state goes into a condition. What fires out goes into an AND, an
-// OR, a Set State or a Sleep, but not back into the same block.
+// A device's state goes into a condition. What fires out goes into a
+// condition (so "else if"), an AND, an OR, a Set State or a Sleep, but not
+// back into the same block.
 export const can_wire = (connection, { sourceNode, targetNode }) =>
     sourceNode.id !== targetNode.id &&
     ((sourceNode.type === 'device' && targetNode.type === 'condition') ||

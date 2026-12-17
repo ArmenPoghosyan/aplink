@@ -17,9 +17,11 @@ use Illuminate\Support\Collection;
  * counts as it is; from its Else output, as the opposite.
  *
  * The moment such a block turns true its Then output fires, and the moment it turns
- * false its Else output. An AND or an OR that another block fires into (an Every, a
- * Set State or a Sleep) fires only when that one does instead: Then if it's true at
- * that moment, Else if not. So "every hour, if the soil is dry, water it".
+ * false its Else output. One that another block fires into fires only when that one
+ * does instead: Then if it's true at that moment, Else if not. Into a Condition,
+ * anything but the device state it compares fires: so "else if", from one
+ * Condition's Else into another. Into an AND or an OR, what isn't true or false
+ * fires: an Every, a Set State or a Sleep. So "every hour, if the soil is dry, water it".
  *
  * An Every block fires every so many seconds, minutes or hours. A Set State block
  * sets its device's states and fires on. A Sleep block fires on after a while; fired
@@ -124,10 +126,10 @@ class AutomationRun
 					$this->sleeps[$next['id']] = $next;
 					break;
 
+				case 'condition':
 				case 'and':
 				case 'or':
-					//* What's wired from a block that's true or false only tells which it is
-					if (!$this->is_truth_wire($wire)) {
+					if ($this->fires_into($wire, $next)) {
 						$this->fire($next['id'], $this->is_true($next) ? 'out' : 'else');
 					}
 					break;
@@ -193,10 +195,10 @@ class AutomationRun
 		$path[] = $block['id'];
 
 		if ($block['type'] === 'condition') {
-			$wire	= $this->wires_into($block['id'])->first();
+			$wire	= $this->wires_into($block['id'])->first(fn(array $wire) => !$this->fires_into($wire, $block));
 			$device	= $this->blocks->get($wire['source'] ?? null);
 
-			if (($device['type'] ?? null) !== 'device') {
+			if (!$device) {
 				return false;
 			}
 
@@ -204,7 +206,7 @@ class AutomationRun
 		}
 
 		$inputs = $this->wires_into($block['id'])
-			->filter(fn(array $wire) => $this->is_truth_wire($wire))
+			->reject(fn(array $wire) => $this->fires_into($wire, $block))
 			->map(function (array $wire) use ($path) {
 				$is_true = $this->is_true($this->blocks->get($wire['source']), $path);
 
@@ -278,26 +280,33 @@ class AutomationRun
 	}
 
 	/**
-	 * Check whether an AND or an OR block has another block firing into it, so it fires only when that one does
+	 * Check whether another block fires into a block, so it fires only when that one does
 	 *
 	 * @param array $block
 	 * @return bool
 	 */
 	private function is_fired_into(array $block): bool
 	{
-		return $block['type'] !== 'condition'
-			&& $this->wires_into($block['id'])->contains(fn(array $wire) => !$this->is_truth_wire($wire));
+		return $this->wires_into($block['id'])->contains(fn(array $wire) => $this->fires_into($wire, $block));
 	}
 
 	/**
-	 * Check whether a wire comes from a block that's true or false
+	 * Check whether a wire fires into the block it goes to, rather than telling it what to check
+	 *
+	 * A Condition checks the device state wired into it, an AND or an OR the blocks wired
+	 * into it that are true or false. Anything else wired in fires into it.
 	 *
 	 * @param array $wire
+	 * @param array $block the Condition, AND or OR block the wire goes to
 	 * @return bool
 	 */
-	private function is_truth_wire(array $wire): bool
+	private function fires_into(array $wire, array $block): bool
 	{
-		return in_array($this->blocks->get($wire['source'] ?? null)['type'] ?? null, self::TRUTH_BLOCKS, true);
+		$source = $this->blocks->get($wire['source'] ?? null)['type'] ?? null;
+
+		return $block['type'] === 'condition'
+			? $source !== 'device'
+			: !in_array($source, self::TRUTH_BLOCKS, true);
 	}
 
 	/**
