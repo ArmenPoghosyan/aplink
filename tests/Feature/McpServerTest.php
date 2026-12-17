@@ -68,6 +68,15 @@ class McpServerTest extends TestCase
             ->assertSee(['"on_off":true', '"brightness":70']);
 
         $this->assertSame(70, $this->lamp->fresh()->get_states()['brightness']);
+
+        // The device's history tells it was Ann, through an assistant
+        $this->assertDatabaseHas('device_state_changes', [
+            'device_id' => $this->lamp->id,
+            'field' => 'brightness',
+            'value' => '70',
+            'via' => 'assistant',
+            'user_id' => $this->ann->id,
+        ]);
     }
 
     public function test_it_refuses_a_value_the_device_does_not_take(): void

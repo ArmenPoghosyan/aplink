@@ -1,7 +1,7 @@
 <script setup>
-// A home's devices, grouped by room. On desktops the rooms are also listed
-// beside the devices, to jump to one. A long press on a device opens its
-// controls, or, for those who arrange the home, picks it up to move it.
+// A home's scenes, then its devices, grouped by room. On desktops the rooms
+// are also listed beside the devices, to jump to one. A long press on a device
+// opens its controls, or, for those who arrange the home, picks it up to move it.
 import { computed, ref, watch } from 'vue';
 import { Head } from '@inertiajs/vue3';
 import { useStore } from 'vuex';
@@ -9,6 +9,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import DeviceSheet from '@/Components/Devices/DeviceSheet.vue';
 import DeviceTile from '@/Components/Devices/DeviceTile.vue';
 import RoomNav from '@/Components/Homes/RoomNav.vue';
+import SceneTiles from '@/Components/Scenes/SceneTiles.vue';
 import { link_to } from '@/composables/use_link';
 import { can_control, find_control, is_on } from '@/composables/use_devices';
 import { use_reorder } from '@/composables/use_reorder';
@@ -161,6 +162,8 @@ const held_style = computed(() => ({
             </aside>
 
             <div class="devices-page__sections">
+                <SceneTiles :home_uuid="home_uuid" />
+
                 <div v-if="!rooms.length && home?.can_manage" class="rooms-hint">
                     <q-icon name="sym_r_meeting_room" size="24px" />
                     <div class="col">

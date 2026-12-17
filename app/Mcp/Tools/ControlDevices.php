@@ -2,6 +2,7 @@
 
 namespace App\Mcp\Tools;
 
+use App\Helpers\ChangedBy;
 use App\Http\Requests\UpdateDeviceStateRequest;
 use App\Models\Device;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
@@ -59,7 +60,7 @@ class ControlDevices extends DeviceTool
 		}
 
 		try {
-			Device::push_states($devices, $states);
+			Device::push_states($devices, $states, ChangedBy::assistant($request->user()));
 		} catch (\Throwable $th) {
 			report($th);
 			return Response::error("Couldn't reach the devices. Try again.");

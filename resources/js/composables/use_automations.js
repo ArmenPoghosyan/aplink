@@ -1,7 +1,7 @@
 import { computed, watch } from 'vue';
 import { useVueFlow } from '@vue-flow/core';
 import { useStore } from 'vuex';
-import { int_to_hex, mode_options } from '@/composables/use_devices';
+import { mode_options } from '@/composables/use_devices';
 
 // What the blocks of an automation's board show and compare. A state that is
 // a number (brightness, temperature) compares with =, ≠, >, <, ≥ and ≤. One
@@ -28,7 +28,7 @@ export const UNITS = [
 ];
 
 // The blocks of which one output is on: Then or Else, a Switch's case or Default, a NOT's
-export const DECIDING = ['condition', 'switch', 'and', 'or', 'not'];
+export const DECIDING = ['condition', 'switch', 'and', 'or', 'not', 'between'];
 
 // The blocks that compare a state: the one wired into them, or else the one the
 // block before them compares, passed along
@@ -36,13 +36,66 @@ export const COMPARING = ['condition', 'switch', 'loop'];
 
 // The blocks that fire on their own, or once they've done something. What they
 // fire into checks right then.
-export const FIRING = ['every', 'sleep', 'set_state', 'adjust', 'loop'];
+export const FIRING = ['start', 'every', 'at', 'sleep', 'set_state', 'adjust', 'scene', 'loop'];
 
 // The blocks that do something each time an output wired into them turns on, or a block fires into them
-const DOING = ['set_state', 'adjust', 'sleep'];
+const DOING = ['set_state', 'adjust', 'scene', 'sleep'];
 
 // How long an Every or a Sleep block counts, e.g. "5 minutes", "1 hour"
 export const duration_text = ({ amount, unit }) => `${amount} ${amount === 1 ? unit.slice(0, -1) : unit}`;
+
+// What an At or a Between block's time of day goes by
+export const TIME_KINDS = [
+    { value: 'time', label: 'Time' },
+    { value: 'sunrise', label: 'Sunrise' },
+    { value: 'sunset', label: 'Sunset' },
+];
+
+// A time of day, e.g. "07:30", "Sunset", "Sunrise +20 min", "Sunset −15 min"
+export function time_text({ when = 'time', time = '00:00', offset = 0 }) {
+    if (when === 'time') {
+        return time;
+    }
+
+    const sun = when === 'sunrise' ? 'Sunrise' : 'Sunset';
+
+    return offset ? `${sun} ${offset > 0 ? '+' : '−'}${Math.abs(offset)} min` : sun;
+}
+
+// The days of the week, ISO numbered: 1 is Monday
+export const WEEKDAYS = [
+    { value: 1, short: 'M', label: 'Monday' },
+    { value: 2, short: 'T', label: 'Tuesday' },
+    { value: 3, short: 'W', label: 'Wednesday' },
+    { value: 4, short: 'T', label: 'Thursday' },
+    { value: 5, short: 'F', label: 'Friday' },
+    { value: 6, short: 'S', label: 'Saturday' },
+    { value: 7, short: 'S', label: 'Sunday' },
+];
+
+// e.g. "Every day", "Weekdays", "Weekends", "Mon, Wed, Fri"
+export function days_text(days = [1, 2, 3, 4, 5, 6, 7]) {
+    const sorted = [...days].sort().join();
+
+    if (sorted === '1,2,3,4,5,6,7') {
+        return 'Every day';
+    }
+
+    if (sorted === '1,2,3,4,5') {
+        return 'Weekdays';
+    }
+
+    if (sorted === '6,7') {
+        return 'Weekends';
+    }
+
+    return WEEKDAYS.filter((day) => days.includes(day.value))
+        .map((day) => day.label.slice(0, 3))
+        .join(', ');
+}
+
+// Whether a time of day goes by the sun, which needs the home's location
+export const uses_sun = (time) => ['sunrise', 'sunset'].includes(time?.when);
 
 export const is_number = (ability) => ['slider', 'reading'].includes(ability?.control.type);
 
@@ -91,24 +144,6 @@ export function value_type(ability) {
     }
 }
 
-// A state's value as people read it, e.g. "On", "70%", "Rainbow"
-export function value_text(device, ability, value) {
-    if (value === undefined || value === null) {
-        return '—';
-    }
-
-    switch (ability.control.type) {
-        case 'toggle':
-            return value ? 'On' : 'Off';
-        case 'color':
-            return int_to_hex(value).toUpperCase();
-        case 'mode':
-            return mode_options(device, ability).find((option) => option.value === value)?.label ?? String(value);
-        default:
-            return `${value}${ability.control.unit ?? ''}`;
-    }
-}
-
 // What a Set State block sets a state to when it's added: what the device
 // has now, or else on, full, white or the first setting
 export function starting_value(device, ability) {
@@ -141,6 +176,14 @@ export const block_defaults = {
     set_state: () => ({ devices: [], state: {} }),
     // By how much each number changes, e.g. { brightness: -10 }, and the on and offs it toggles
     adjust: () => ({ devices: [], by: {}, toggle: [] }),
+    scene: () => ({ scene: null }),
+    start: () => ({}),
+    at: () => ({ when: 'time', time: '07:00', offset: 0, days: [1, 2, 3, 4, 5, 6, 7] }),
+    between: () => ({
+        from: { when: 'time', time: '22:00', offset: 0 },
+        to: { when: 'time', time: '06:00', offset: 0 },
+        days: [1, 2, 3, 4, 5, 6, 7],
+    }),
     every: () => ({ amount: 5, unit: 'minutes' }),
     sleep: () => ({ amount: 30, unit: 'seconds' }),
     loop: () => ({ until: true, operator: '=', value: null, amount: 1, unit: 'minutes' }),

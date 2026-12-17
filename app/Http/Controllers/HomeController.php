@@ -5,7 +5,7 @@ namespace App\Http\Controllers;
 use App\Events\DataChanged;
 use App\Http\Requests\SaveHomeRequest;
 use App\Http\Resources\HomeResource;
-use App\Models\{Home, User};
+use App\Models\{Automation, Home, User};
 use Illuminate\Http\{JsonResponse, RedirectResponse, Request};
 use Illuminate\Support\Facades\{DB, Gate};
 use Inertia\{Inertia, Response};
@@ -107,7 +107,9 @@ class HomeController extends Controller
 	}
 
 	/**
-	 * Rename the home
+	 * Rename the home, or set its time zone or location
+	 *
+	 * The automations' At and Between blocks then go by the new time of day.
 	 *
 	 * @param SaveHomeRequest $request
 	 * @param Home $home
@@ -116,6 +118,10 @@ class HomeController extends Controller
 	public function update(SaveHomeRequest $request, Home $home): JsonResponse
 	{
 		$home->update($request->validated());
+
+		if ($home->wasChanged(['timezone', 'latitude', 'longitude'])) {
+			$home->automations()->get()->each(fn(Automation $automation) => $automation->setRelation('home', $home)->set_timers());
+		}
 
 		broadcast(new DataChanged($home->broadcast_channel()))->toOthers();
 

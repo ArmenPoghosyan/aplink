@@ -12,7 +12,8 @@ import { Handle, Position, useVueFlow } from '@vue-flow/core';
 import BlockCard from '@/Components/Automations/BlockCard.vue';
 import BlockOutput from '@/Components/Automations/BlockOutput.vue';
 import ValueInput from '@/Components/Automations/ValueInput.vue';
-import { compares, new_case, on_new_state, operators_for, restarted, use_compared_state, value_text } from '@/composables/use_automations';
+import { compares, new_case, on_new_state, operators_for, restarted, use_compared_state } from '@/composables/use_automations';
+import { value_text } from '@/composables/use_devices';
 
 defineOptions({ inheritAttrs: false });
 

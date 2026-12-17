@@ -13,7 +13,8 @@ import BlockOutput from '@/Components/Automations/BlockOutput.vue';
 import Comparison from '@/Components/Automations/Comparison.vue';
 import DurationInput from '@/Components/Automations/DurationInput.vue';
 import MdSwitch from '@/Components/MdSwitch.vue';
-import { OPERATORS, compares, duration_text, on_new_state, restarted, use_compared_state, value_text } from '@/composables/use_automations';
+import { OPERATORS, compares, duration_text, on_new_state, restarted, use_compared_state } from '@/composables/use_automations';
+import { value_text } from '@/composables/use_devices';
 
 defineOptions({ inheritAttrs: false });
 

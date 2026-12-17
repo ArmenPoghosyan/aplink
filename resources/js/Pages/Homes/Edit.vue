@@ -60,6 +60,79 @@ const save_name = async () => {
     }
 };
 
+// Time and place: the automations' times of day go by the time zone, their
+// sunrise and sunset by the location
+const device_timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const all_timezones = Intl.supportedValuesOf?.('timeZone') ?? [device_timezone, 'UTC'];
+const timezone_options = ref(all_timezones);
+
+const find_timezone = (typed, update) =>
+    update(() => {
+        const needle = typed.toLowerCase().replaceAll(' ', '_');
+        timezone_options.value = all_timezones.filter((timezone) => timezone.toLowerCase().includes(needle));
+    });
+
+const save_place = async (changes, done_message) => {
+    try {
+        await store.dispatch('homes/update', { uuid: props.home_uuid, changes });
+        $q.notify({ type: 'positive', message: done_message });
+
+        return true;
+    } catch (error) {
+        const errors = form_errors(error);
+        $q.notify({ type: 'negative', message: Object.values(errors)[0] ?? "Couldn't save it. Try again." });
+
+        return false;
+    }
+};
+
+const set_timezone = (timezone) => save_place({ timezone }, 'Time zone saved.');
+
+// The location as typed
+const latitude = ref('');
+const longitude = ref('');
+const locating = ref(false);
+
+watch(
+    () => [home.value?.latitude, home.value?.longitude],
+    ([saved_latitude, saved_longitude]) => {
+        latitude.value = saved_latitude ?? '';
+        longitude.value = saved_longitude ?? '';
+    },
+    { immediate: true },
+);
+
+const place_changed = computed(
+    () => String(latitude.value) !== String(home.value?.latitude ?? '') || String(longitude.value) !== String(home.value?.longitude ?? ''),
+);
+
+const save_location = () =>
+    save_place(
+        {
+            latitude: latitude.value === '' ? null : Number(latitude.value),
+            longitude: longitude.value === '' ? null : Number(longitude.value),
+        },
+        'Location saved.',
+    );
+
+// Where this device is, rounded to about 100 m: enough for the sun
+const locate = () => {
+    locating.value = true;
+
+    navigator.geolocation.getCurrentPosition(
+        ({ coords }) => {
+            latitude.value = Number(coords.latitude.toFixed(3));
+            longitude.value = Number(coords.longitude.toFixed(3));
+            locating.value = false;
+        },
+        () => {
+            locating.value = false;
+            $q.notify({ type: 'negative', message: "Couldn't find where this device is. Type the location in instead." });
+        },
+        { timeout: 15000 },
+    );
+};
+
 const devices_in = (room) => devices.value.filter((device) => device.room_uuid === room.uuid);
 const devices_without_room = computed(() => devices.value.filter((device) => device.room_uuid === null));
 
@@ -122,6 +195,72 @@ const delete_room = (room) => {
                     />
                 </q-form>
                 <div v-else class="text-body1">{{ home?.name }}</div>
+            </SectionCard>
+
+            <SectionCard
+                title="Time and place"
+                description="The automations go by the home's time of day, and by the sunrise and sunset where it is."
+                icon="sym_r_schedule"
+                tone="orange"
+            >
+                <div v-if="home?.can_manage" class="column" style="gap: 16px">
+                    <div class="row items-start" style="gap: 12px">
+                        <q-select
+                            :model-value="home.timezone"
+                            :options="timezone_options"
+                            outlined
+                            use-input
+                            fill-input
+                            hide-selected
+                            input-debounce="0"
+                            label="Time zone"
+                            class="col-12 col-sm"
+                            @filter="find_timezone"
+                            @update:model-value="set_timezone"
+                        />
+                        <q-btn
+                            v-if="home.timezone !== device_timezone"
+                            flat
+                            no-caps
+                            color="primary"
+                            :label="`Use ${device_timezone.replaceAll('_', ' ')}`"
+                            class="col-12 col-sm-auto"
+                            style="height: 56px"
+                            @click="set_timezone(device_timezone)"
+                        />
+                    </div>
+
+                    <q-form class="row items-start" style="gap: 12px" @submit="save_location">
+                        <q-input v-model="latitude" outlined type="number" step="any" label="Latitude" class="col-12 col-sm" />
+                        <q-input v-model="longitude" outlined type="number" step="any" label="Longitude" class="col-12 col-sm" />
+                        <q-btn
+                            flat
+                            no-caps
+                            color="primary"
+                            icon="sym_r_my_location"
+                            label="Where I am"
+                            class="col-12 col-sm-auto"
+                            style="height: 56px"
+                            :loading="locating"
+                            @click="locate"
+                        />
+                        <q-btn
+                            type="submit"
+                            color="primary"
+                            unelevated
+                            no-caps
+                            label="Save"
+                            class="col-12 col-sm-auto"
+                            style="height: 56px"
+                            :disable="!place_changed"
+                        />
+                    </q-form>
+                </div>
+
+                <div v-else class="text-body1">
+                    {{ home?.timezone?.replaceAll('_', ' ') }}
+                    <template v-if="home?.latitude !== null">· {{ home?.latitude }}, {{ home?.longitude }}</template>
+                </div>
             </SectionCard>
 
             <SectionCard

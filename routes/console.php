@@ -1,6 +1,6 @@
 <?php
 
-use App\Models\Board;
+use App\Models\{AutomationLog, Board, DeviceStateChange};
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\{Artisan, Schedule};
 
@@ -19,3 +19,6 @@ Schedule::call(function () {
 
 //* Telescope records everything, so only the last two days are kept
 Schedule::command('telescope:prune --hours=48')->daily();
+
+//* The devices' history goes back DeviceStateChange::KEPT_DAYS, the automations' AutomationLog::KEPT_DAYS
+Schedule::command('model:prune', ['--model' => [DeviceStateChange::class, AutomationLog::class]])->daily();

@@ -22,3 +22,23 @@ export function time_ago(iso) {
 
     return relative_time.format(seconds, 'second');
 }
+
+// Days and times as people here write them: "Wed 16 Dec", "14:32"
+const day_format = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+const clock_format = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+// The day of an ISO 8601 time: "Today", "Yesterday" or e.g. "Wed 16 Dec"
+export function day_text(iso) {
+    const date = new Date(iso);
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+
+    if (date.toDateString() === new Date().toDateString()) {
+        return 'Today';
+    }
+
+    return date.toDateString() === yesterday.toDateString() ? 'Yesterday' : day_format.format(date);
+}
+
+// The time of day of an ISO 8601 time, e.g. "14:32"
+export const clock_text = (iso) => clock_format.format(new Date(iso));

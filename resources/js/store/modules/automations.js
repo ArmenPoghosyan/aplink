@@ -66,6 +66,11 @@ export default {
             commit('put', data.automation);
         },
 
+        // Runs it by hand, as the devices are now: its Start blocks fire too
+        async run(_, uuid) {
+            await axios.post(route('automations.run', uuid));
+        },
+
         async remove({ commit }, uuid) {
             await axios.delete(route('automations.destroy', uuid));
 

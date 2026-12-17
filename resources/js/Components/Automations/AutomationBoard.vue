@@ -5,15 +5,19 @@
 // settings and places, the wires, where it was scrolled and zoomed to, and the
 // grid snap. Only the home's owners change it, the others in the home see it.
 // It can go full screen. Groups outline blocks with a title and a description,
-// and moving a group moves the blocks inside it. While it's open it shows the
-// automation at work: what acts lights up, and what waits counts down.
-import { computed, markRaw, onBeforeUnmount, provide, reactive, ref, toRef, watch } from 'vue';
+// and moving a group moves the blocks inside it. Changes can be undone and
+// redone, and picked blocks copied and pasted, also into another board. While
+// it's open it shows the automation at work: what acts lights up, and what
+// waits counts down.
+import { computed, markRaw, onBeforeUnmount, onMounted, provide, reactive, ref, toRef, watch } from 'vue';
 import { Panel, VueFlow, isMacOs, useVueFlow } from '@vue-flow/core';
 import { Background } from '@vue-flow/background';
 import { useQuasar } from 'quasar';
 import { useStore } from 'vuex';
 import '@vue-flow/core/dist/style.css';
 import AdjustBlock from '@/Components/Automations/AdjustBlock.vue';
+import AtBlock from '@/Components/Automations/AtBlock.vue';
+import BetweenBlock from '@/Components/Automations/BetweenBlock.vue';
 import BoardWire from '@/Components/Automations/BoardWire.vue';
 import ConditionBlock from '@/Components/Automations/ConditionBlock.vue';
 import DeviceBlock from '@/Components/Automations/DeviceBlock.vue';
@@ -22,11 +26,16 @@ import GroupBlock from '@/Components/Automations/GroupBlock.vue';
 import LogicBlock from '@/Components/Automations/LogicBlock.vue';
 import LoopBlock from '@/Components/Automations/LoopBlock.vue';
 import NotBlock from '@/Components/Automations/NotBlock.vue';
+import RunHistory from '@/Components/Automations/RunHistory.vue';
 import SetStateBlock from '@/Components/Automations/SetStateBlock.vue';
+import SceneBlock from '@/Components/Automations/SceneBlock.vue';
 import SleepBlock from '@/Components/Automations/SleepBlock.vue';
+import StartBlock from '@/Components/Automations/StartBlock.vue';
 import SwitchBlock from '@/Components/Automations/SwitchBlock.vue';
 import MdSwitch from '@/Components/MdSwitch.vue';
 import { COMPARING, GRID, block_defaults, block_id, can_wire } from '@/composables/use_automations';
+import { copy_blocks, pasted_blocks } from '@/composables/use_board_clipboard';
+import { use_board_history } from '@/composables/use_board_history';
 import { link_to } from '@/composables/use_link';
 import { listen } from '@/store/live';
 
@@ -88,10 +97,15 @@ provide('activity', {
     now,
 });
 
+// The run history over the board, refreshed as the runs come
+const history_open = ref(false);
+const runs_seen = ref(0);
+
 const stop_listening = listen(`automations.${props.automation.uuid}`, {
     'automation.ran': ({ acted, passed, timers }) => {
         store.commit('automations/set_timers', { uuid: props.automation.uuid, timers });
         light_up([...acted, ...passed]);
+        runs_seen.value++;
     },
 });
 
@@ -107,9 +121,13 @@ const node_types = {
     and: markRaw(LogicBlock),
     or: markRaw(LogicBlock),
     not: markRaw(NotBlock),
+    between: markRaw(BetweenBlock),
     set_state: markRaw(SetStateBlock),
     adjust: markRaw(AdjustBlock),
+    scene: markRaw(SceneBlock),
+    start: markRaw(StartBlock),
     every: markRaw(EveryBlock),
+    at: markRaw(AtBlock),
     sleep: markRaw(SleepBlock),
     loop: markRaw(LoopBlock),
     group: markRaw(GroupBlock),
@@ -132,7 +150,10 @@ const block_menus = [
         label: 'Timing',
         icon: 'sym_r_schedule',
         blocks: [
+            { type: 'start', icon: 'sym_r_play_arrow', label: 'Start', caption: 'Fires each time the automation is run by hand' },
             { type: 'every', icon: 'sym_r_update', label: 'Every', caption: 'Fires every so many seconds, minutes or hours' },
+            { type: 'at', icon: 'sym_r_alarm', label: 'At', caption: 'Fires at a time of day, or at sunrise or sunset' },
+            { type: 'between', icon: 'sym_r_schedule', label: 'Between', caption: 'On within a window of the day, like 22:00 to 06:00' },
             { type: 'sleep', icon: 'sym_r_hourglass_top', label: 'Sleep', caption: 'Waits a while, then fires on' },
             { type: 'loop', icon: 'sym_r_repeat', label: 'Loop', caption: 'Repeats a job until a state holds, or on and on' },
         ],
@@ -159,6 +180,9 @@ const {
     onNodeDrag,
     onNodeDragStop,
     selectionKeyCode,
+    setNodes,
+    setEdges,
+    removeSelectedElements,
 } = useVueFlow();
 
 // Dragging on the empty board moves it. With Ctrl (⌘ on a Mac) held, it draws a
@@ -167,27 +191,37 @@ const {
 // board's prop, which Vue Flow declares only for true or false.
 selectionKeyCode.value = isMacOs() ? 'Meta' : 'Control';
 
+// The blocks and wires as they're saved
+const saved_blocks = (blocks) =>
+    blocks.map(({ id, type, position, data }) => ({
+        id,
+        type,
+        position: { x: Math.round(position.x), y: Math.round(position.y) },
+        data,
+    }));
+
+const saved_wires = (wires) =>
+    wires.map(({ id, source, sourceHandle, target, targetHandle }) => ({
+        id,
+        source,
+        sourceHandle: sourceHandle ?? null,
+        target,
+        targetHandle: targetHandle ?? null,
+    }));
+
 // The board as it's saved, as text, so two boards compare at a glance
 const serialize = ({ blocks, wires, view, name, is_enabled, snap }) =>
     JSON.stringify({
         name,
         is_enabled,
-        blocks: blocks.map(({ id, type, position, data }) => ({
-            id,
-            type,
-            position: { x: Math.round(position.x), y: Math.round(position.y) },
-            data,
-        })),
-        wires: wires.map(({ id, source, sourceHandle, target, targetHandle }) => ({
-            id,
-            source,
-            sourceHandle: sourceHandle ?? null,
-            target,
-            targetHandle: targetHandle ?? null,
-        })),
+        blocks: saved_blocks(blocks),
+        wires: saved_wires(wires),
         viewport: { x: Math.round(view.x), y: Math.round(view.y), zoom: Math.round(view.zoom * 1000) / 1000 },
         snap,
     });
+
+// What undo and redo go back and forth between: the blocks and the wires, as text
+const content_of = (blocks, wires) => JSON.stringify({ blocks: saved_blocks(blocks), wires: saved_wires(wires) });
 
 // The board's own copies, as it changes them in place
 const copy = (value) => JSON.parse(JSON.stringify(value));
@@ -206,6 +240,20 @@ const is_enabled = ref(props.automation.is_enabled);
 const snap = ref(props.automation.snap);
 
 provide('snap', snap);
+
+// Undo and redo. A drag is one step, from where the blocks were picked up to
+// where they were let go.
+let moving = false;
+
+const { can_undo, can_redo, undo, redo, commit } = use_board_history({
+    content: computed(() => content_of(nodes.value, edges.value)),
+    initial: content_of(start_blocks, start_wires),
+    restore: ({ blocks, wires }) => {
+        setNodes(blocks.map(layered));
+        setEdges(wires.map((wire) => ({ ...wire, type: 'wire' })));
+    },
+    is_moving: () => moving,
+});
 
 const board = computed(() =>
     serialize({
@@ -305,6 +353,31 @@ const status_text = computed(() => {
     }[status.value];
 });
 
+// Run now: what holds as the devices are now runs, and the Start blocks fire.
+// The board is saved first, so it runs as it's shown.
+const running = ref(false);
+
+const run_now_hint = computed(() => {
+    if (!is_enabled.value) {
+        return 'Turn it on to run it';
+    }
+
+    return status.value === 'saved' ? 'Do what holds now, and fire the Start blocks' : 'Saving…';
+});
+
+async function run_now() {
+    running.value = true;
+
+    try {
+        await store.dispatch('automations/run', props.automation.uuid);
+        $q.notify({ message: `${props.automation.name} ran.`, icon: 'sym_r_play_arrow' });
+    } catch (error) {
+        $q.notify({ type: 'negative', message: error.response?.data?.message ?? "Couldn't run it. Try again." });
+    } finally {
+        running.value = false;
+    }
+}
+
 // A Condition, a Switch or a Loop compares one state: a new state wired into
 // it takes the old one's place, and what else is wired into it stays. A NOT
 // takes the opposite of one thing: what's wired into it anew takes its place.
@@ -343,6 +416,8 @@ let carried = [];
 let grabbed_from = null;
 
 onNodeDragStart(({ node, nodes: dragged }) => {
+    moving = true;
+
     const groups = dragged.filter((block) => block.type === 'group');
     const dragged_ids = new Set(dragged.map((block) => block.id));
 
@@ -362,6 +437,8 @@ onNodeDrag(({ node }) => {
 
 onNodeDragStop(() => {
     carried = [];
+    moving = false;
+    commit();
 });
 
 // Full screen: the board covers the page, and where the browser lets it, the
@@ -426,20 +503,101 @@ const grid_up = (value) => (snap.value ? Math.ceil(value / GRID) * GRID : Math.r
 
 // A new block goes in the upper middle of what's on screen, each one a step
 // apart from the one added before, so they don't land on top of each other
-function add_block(type, data = {}) {
+function next_spot() {
     const rect = board_el.value.getBoundingClientRect();
     const middle = screenToFlowCoordinate({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 3 });
     const step = (added++ % 6) * GRID;
 
+    return { x: to_grid(middle.x - 140 + step), y: to_grid(middle.y - 60 + step) };
+}
+
+function add_block(type, data = {}) {
     addNodes(
         layered({
             id: block_id(type),
             type,
-            position: { x: to_grid(middle.x - 140 + step), y: to_grid(middle.y - 60 + step) },
+            position: next_spot(),
             data: { ...block_defaults[type](), ...data },
         }),
     );
 }
+
+// Copies the picked blocks and the wires between them. Text picked on the page
+// is copied as text instead.
+function copy_picked() {
+    const picked = nodes.value.filter((block) => block.selected);
+
+    if (!picked.length || window.getSelection()?.toString()) {
+        return false;
+    }
+
+    const count = copy_blocks(picked, edges.value);
+
+    $q.notify({ message: `${count} block${count === 1 ? '' : 's'} copied.`, icon: 'sym_r_content_copy' });
+
+    return true;
+}
+
+// Pastes what was copied where a new block goes, picked, to move it together
+function paste_copied() {
+    const pasted = pasted_blocks({
+        at: next_spot(),
+        devices: devices.value,
+        scenes: store.getters['scenes/in_home'](props.automation.home_uuid).map((scene) => scene.uuid),
+    });
+
+    if (!pasted) {
+        return false;
+    }
+
+    if (pasted.blocks.length) {
+        removeSelectedElements();
+        addNodes(pasted.blocks.map((block) => layered({ ...block, selected: true })));
+        addEdges(pasted.wires.map((wire) => ({ ...wire, type: 'wire' })));
+    }
+
+    if (pasted.left_out) {
+        const blocks = `${pasted.left_out} block${pasted.left_out === 1 ? '' : 's'}`;
+
+        $q.notify({ message: `${blocks} left out: ${pasted.left_out === 1 ? 'its device isn’t' : 'their devices aren’t'} in this home.` });
+    }
+
+    return true;
+}
+
+// Ctrl (⌘ on a Mac) with Z undoes, with Y or Shift+Z redoes, with C copies the
+// picked blocks and with V pastes them. Not while typing: there they work on the text.
+const MOD = isMacOs() ? '⌘' : 'Ctrl+';
+
+function on_key(event) {
+    const typing = event.target.closest?.('input, textarea, select, [contenteditable="true"]');
+
+    if (!props.editable || typing || event.altKey || !(isMacOs() ? event.metaKey : event.ctrlKey)) {
+        return;
+    }
+
+    const key = event.key.toLowerCase();
+    let handled = true;
+
+    if (key === 'z' && !event.shiftKey) {
+        undo();
+    } else if (key === 'y' || (key === 'z' && event.shiftKey)) {
+        redo();
+    } else if (key === 'c') {
+        handled = copy_picked();
+    } else if (key === 'v') {
+        handled = paste_copied();
+    } else {
+        handled = false;
+    }
+
+    if (handled) {
+        event.preventDefault();
+    }
+}
+
+onMounted(() => window.addEventListener('keydown', on_key));
+onBeforeUnmount(() => window.removeEventListener('keydown', on_key));
 
 // Room around the blocks a group outlines, and above them for its title and description
 const GROUP_PADDING = GRID;
@@ -495,6 +653,20 @@ function add_group() {
                 {{ status_text }}
                 <q-btn v-if="status === 'failed'" flat dense no-caps color="primary" label="Try again" @click="save" />
             </div>
+
+            <q-btn
+                unelevated
+                rounded
+                no-caps
+                class="btn-tonal"
+                icon="sym_r_play_arrow"
+                label="Run now"
+                :disable="!is_enabled || status !== 'saved'"
+                :loading="running"
+                @click="run_now"
+            >
+                <q-tooltip>{{ run_now_hint }}</q-tooltip>
+            </q-btn>
 
             <div class="automation-toolbar__switch">
                 <span>{{ is_enabled ? 'On' : 'Off' }}</span>
@@ -559,12 +731,36 @@ function add_group() {
                 <q-btn unelevated rounded no-caps class="btn-tonal" icon="sym_r_exposure" label="Adjust" @click="add_block('adjust')">
                     <q-tooltip>Raise or lower a number, like a brightness, or toggle on and off</q-tooltip>
                 </q-btn>
+                <q-btn unelevated rounded no-caps class="btn-tonal" icon="sym_r_auto_awesome" label="Scene" @click="add_block('scene')">
+                    <q-tooltip>Set one of the home's scenes</q-tooltip>
+                </q-btn>
                 <q-btn unelevated rounded no-caps class="btn-tonal" icon="sym_r_crop_free" label="Group" @click="add_group">
                     <q-tooltip>Outline the picked blocks with a title and a description</q-tooltip>
                 </q-btn>
             </template>
 
             <q-space />
+
+            <template v-if="editable">
+                <q-btn flat round icon="sym_r_undo" aria-label="Undo" :disable="!can_undo" @click="undo">
+                    <q-tooltip>Undo ({{ MOD }}Z)</q-tooltip>
+                </q-btn>
+                <q-btn flat round icon="sym_r_redo" aria-label="Redo" :disable="!can_redo" @click="redo">
+                    <q-tooltip>Redo ({{ MOD }}{{ MOD === '⌘' ? '⇧Z' : 'Y' }})</q-tooltip>
+                </q-btn>
+            </template>
+
+            <q-btn
+                flat
+                round
+                icon="sym_r_history"
+                :aria-pressed="history_open"
+                aria-label="Run history"
+                :class="{ 'automation-toolbar__picked': history_open }"
+                @click="history_open = !history_open"
+            >
+                <q-tooltip>Run history</q-tooltip>
+            </q-btn>
 
             <q-btn
                 flat
@@ -616,6 +812,14 @@ function add_group() {
                 </Panel>
             </VueFlow>
 
+            <RunHistory
+                v-if="history_open"
+                :automation="automation"
+                :ran="runs_seen"
+                @show="light_up"
+                @close="history_open = false"
+            />
+
             <div v-if="!nodes.length" class="automation-board__empty">
                 <q-icon name="sym_r_account_tree" size="40px" />
                 <div class="md-title q-mt-md">An empty board</div>
@@ -664,6 +868,11 @@ function add_group() {
     gap: 4px;
     font-size: 13px;
     color: var(--md-on-surface-variant);
+}
+
+.automation-toolbar__picked {
+    background: var(--md-secondary-container);
+    color: var(--md-on-secondary-container);
 }
 
 .automation-toolbar__switch {

@@ -5,8 +5,8 @@ import { computed } from 'vue';
 import { Handle, Position } from '@vue-flow/core';
 import { useStore } from 'vuex';
 import BlockCard from '@/Components/Automations/BlockCard.vue';
-import { device_controls, tone_of } from '@/composables/use_devices';
-import { value_text, value_type } from '@/composables/use_automations';
+import { device_controls, tone_of, value_text } from '@/composables/use_devices';
+import { value_type } from '@/composables/use_automations';
 
 defineOptions({ inheritAttrs: false });
 

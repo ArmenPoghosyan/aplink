@@ -1,6 +1,6 @@
 <script setup>
-// A device's controls, built from its abilities, plus its settings (name, room
-// and colour) for the people who manage the home. A side sheet on bigger screens and
+// A device's controls, built from its abilities, its history, and its settings
+// (name, room and colour) for the people who manage the home. A side sheet on bigger screens and
 // a bottom sheet on phones. Its one main control — the level, or the power for
 // a device without one — is the big thing in the middle.
 import { computed, reactive, ref, watch } from 'vue';
@@ -8,9 +8,11 @@ import { copyToClipboard, useQuasar } from 'quasar';
 import { useStore } from 'vuex';
 import BoardCommands from '@/Components/Boards/BoardCommands.vue';
 import ColorPicker from '@/Components/Devices/ColorPicker.vue';
+import DeviceHistory from '@/Components/Devices/DeviceHistory.vue';
 import ModeList from '@/Components/Devices/ModeList.vue';
 import ModePicker from '@/Components/Devices/ModePicker.vue';
 import PillSlider from '@/Components/Devices/PillSlider.vue';
+import ReadingChart from '@/Components/Devices/ReadingChart.vue';
 import {
     can_control,
     device_controls,
@@ -59,7 +61,7 @@ const board_devices = computed(() =>
         : [],
 );
 
-// controls, color (the big colour picker), mode (every setting of one mode) or settings
+// controls, color (the big colour picker), mode (every setting of one mode), history or settings
 const view = ref('controls');
 
 const device_type = computed(() => type_of(props.device));
@@ -84,6 +86,17 @@ const readings = computed(() =>
     controls.value.filter((ability) => !['toggle', 'slider', 'color', 'mode'].includes(ability.control.type)),
 );
 
+// Readings aren't in the history, so a sensor has none to show
+const has_history = computed(() => readings.value.length < controls.value.length);
+
+// The reading whose chart is shown, picked by its tile; the first one until then
+const charted_field = ref(null);
+const chartable = computed(() => readings.value.filter((reading) => reading.control.type === 'reading'));
+const charted = computed(
+    () => chartable.value.find((reading) => reading.field === charted_field.value) ?? chartable.value[0] ?? null,
+);
+const is_charted = (reading) => chartable.value.length > 1 && reading.field === charted.value?.field;
+
 const on = computed(() => is_on(props.device, abilities.value));
 const active = computed(() => props.device.is_online && is_active(props.device, abilities.value));
 const controllable = computed(() => can_control(props.device));
@@ -96,6 +109,10 @@ const title = computed(() => {
 
     if (view.value === 'mode') {
         return browsed_mode.value?.control.label;
+    }
+
+    if (view.value === 'history') {
+        return 'History';
     }
 
     return view.value === 'settings' ? 'Device settings' : props.device.name;
@@ -194,6 +211,7 @@ watch([() => props.modelValue, () => props.device?.uuid], ([open], [was_open]) =
 
     if (!was_open) {
         view.value = 'controls';
+        charted_field.value = null;
     }
 
     form.name = props.device.name;
@@ -275,7 +293,7 @@ const copy_mac_address = () => {
 
 const close = () => emit('update:modelValue', false);
 
-// Back goes from the colour, a mode or the settings to the controls, and from
+// Back goes from the colour, a mode, the history or the settings to the controls, and from
 // the controls closes the panel
 const open = computed(() => props.modelValue && Boolean(props.device));
 
@@ -317,6 +335,16 @@ use_back_button(
                     <div class="device-panel__subtitle ellipsis">{{ subtitle }}</div>
                 </div>
 
+                <q-btn
+                    v-if="has_history && view === 'controls'"
+                    flat
+                    round
+                    icon="sym_r_history"
+                    aria-label="History"
+                    @click="view = 'history'"
+                >
+                    <q-tooltip>History</q-tooltip>
+                </q-btn>
                 <q-btn
                     v-if="can_manage && view === 'controls'"
                     flat
@@ -423,13 +451,25 @@ use_back_button(
                     />
                 </div>
 
+                <!-- With several readings, each tile picks the chart under them -->
                 <div v-if="readings.length" class="device-panel__readings">
-                    <div v-for="reading in readings" :key="reading.field" class="device-panel__reading">
+                    <component
+                        :is="chartable.length > 1 ? 'button' : 'div'"
+                        v-for="reading in readings"
+                        :key="reading.field"
+                        :type="chartable.length > 1 ? 'button' : undefined"
+                        class="device-panel__reading"
+                        :class="{ 'device-panel__reading--picked': is_charted(reading) }"
+                        :aria-pressed="chartable.length > 1 ? is_charted(reading) : undefined"
+                        @click="charted_field = reading.field"
+                    >
                         <q-icon :name="reading.control.icon ?? 'sym_r_sensors'" size="24px" class="device-panel__reading-icon" />
                         <div class="device-panel__reading-value">{{ format_reading(reading) }}</div>
                         <div class="text-body2 text-muted">{{ reading.control.label ?? reading.field }}</div>
-                    </div>
+                    </component>
                 </div>
+
+                <ReadingChart v-if="charted" :key="`${device.uuid}/${charted.field}`" :device="device" :reading="charted" />
             </div>
 
             <!-- Colour -->
@@ -446,6 +486,11 @@ use_back_button(
                     :disabled="!controllable"
                     @change="(value) => set_mode(browsed_mode, value)"
                 />
+            </div>
+
+            <!-- What changed, when and who changed it -->
+            <div v-else-if="view === 'history'" class="device-panel__body">
+                <DeviceHistory :key="device.uuid" :device="device" />
             </div>
 
             <!-- Settings -->
@@ -810,9 +855,26 @@ use_back_button(
     flex-direction: column;
     gap: 4px;
     padding: 20px;
+    border: 0;
     border-radius: 24px;
     background: var(--tone-container);
     color: var(--tone-on-container);
+    font: inherit;
+    text-align: left;
+    transition:
+        background-color 0.2s ease,
+        color 0.2s ease;
+}
+
+/* With several readings, a tile picks the chart */
+button.device-panel__reading {
+    cursor: pointer;
+}
+
+/* Several readings: the one in the chart keeps its colour, the others step back */
+.device-panel__readings:has(.device-panel__reading--picked) .device-panel__reading:not(.device-panel__reading--picked) {
+    background: var(--md-surface-container-high);
+    color: var(--md-on-surface);
 }
 
 .device-panel__reading-icon {

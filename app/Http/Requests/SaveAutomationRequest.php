@@ -15,7 +15,7 @@ use Illuminate\Validation\Rule;
 class SaveAutomationRequest extends FormRequest
 {
 	//* The kinds of blocks on a board. A group is an outline with a title around other blocks.
-	const BLOCK_TYPES = ['device', 'condition', 'switch', 'and', 'or', 'not', 'set_state', 'adjust', 'every', 'sleep', 'loop', 'group'];
+	const BLOCK_TYPES = ['device', 'start', 'condition', 'switch', 'and', 'or', 'not', 'between', 'set_state', 'adjust', 'scene', 'every', 'at', 'sleep', 'loop', 'group'];
 
 	/**
 	 * Determine if the user is authorized to make this request.
@@ -60,12 +60,14 @@ class SaveAutomationRequest extends FormRequest
 			'blocks.*.position'		=> 'required|array:x,y',
 			'blocks.*.position.x'	=> 'required|numeric',
 			'blocks.*.position.y'	=> 'required|numeric',
-			'blocks.*.data'			=> 'present|array:device,devices,until,operator,value,cases,state,by,toggle,amount,unit,title,description,width,height',
+			'blocks.*.data'			=> 'present|array:device,devices,scene,until,operator,value,cases,state,by,toggle,amount,unit,when,time,offset,days,from,to,title,description,width,height',
 			//* A Device block shows one of the home's devices. A Set State or an Adjust block changes the
 			//* same states on some of them, maybe none yet (a Set State saved before it could take more
 			//* has a device instead).
 			'blocks.*.data.device'	=> ['nullable', 'required_if:blocks.*.type,device', 'string', Rule::in($devices->keys())],
 			'blocks.*.data.devices'		=> 'nullable|array|max:50',
+			//* A Scene block sets one of the home's scenes, none until one is picked
+			'blocks.*.data.scene'		=> ['nullable', 'string', Rule::in($this->home()->scenes()->pluck('uuid'))],
 			//* Whether a Loop repeats until its state holds, or on and on
 			'blocks.*.data.until'		=> 'nullable|boolean',
 			'blocks.*.data.operator'	=> ['nullable', Rule::in(Automation::OPERATORS)],
@@ -82,6 +84,15 @@ class SaveAutomationRequest extends FormRequest
 			//* How often an Every block fires, how long a Sleep waits, how long a Loop waits between rounds
 			'blocks.*.data.amount'	=> 'nullable|required_if:blocks.*.type,every,sleep,loop|integer|between:1,999',
 			'blocks.*.data.unit'	=> ['nullable', 'required_if:blocks.*.type,every,sleep,loop', Rule::in(array_keys(Automation::UNITS))],
+			//* An At block's time of day, and the days of the week it fires on (also a Between's)
+			...self::time_rules('blocks.*.data'),
+			'blocks.*.data.days'	=> 'nullable|array|max:7',
+			'blocks.*.data.days.*'	=> 'integer|between:1,7',
+			//* When a Between block's window opens and closes
+			'blocks.*.data.from'	=> 'nullable|required_if:blocks.*.type,between|array:when,time,offset',
+			'blocks.*.data.to'		=> 'nullable|required_if:blocks.*.type,between|array:when,time,offset',
+			...self::time_rules('blocks.*.data.from'),
+			...self::time_rules('blocks.*.data.to'),
 			//* A group's title, description and size
 			'blocks.*.data.title'		=> 'nullable|string|max:255',
 			'blocks.*.data.description'	=> 'nullable|string|max:2000',
@@ -212,6 +223,22 @@ class SaveAutomationRequest extends FormRequest
 		}
 
 		return $rules;
+	}
+
+	/**
+	 * The rules for a time of day at $key: on the clock, or the sunrise or sunset give or
+	 * take up to 12 hours (see TimeOfDay)
+	 *
+	 * @param string $key e.g. "blocks.*.data.from"
+	 * @return array<string, mixed>
+	 */
+	private static function time_rules(string $key): array
+	{
+		return [
+			"{$key}.when"	=> ['nullable', Rule::in(['time', 'sunrise', 'sunset'])],
+			"{$key}.time"	=> ['nullable', "required_if:{$key}.when,time", 'date_format:H:i'],
+			"{$key}.offset"	=> 'nullable|integer|between:-720,720',
+		];
 	}
 
 	/**

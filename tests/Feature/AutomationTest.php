@@ -543,6 +543,216 @@ class AutomationTest extends TestCase
         }
     }
 
+    public function test_each_run_that_does_something_goes_into_the_automations_history(): void
+    {
+        $automation = $this->flat->automations()->create(['name' => 'Warm evening', ...$this->warm_board()]);
+
+        MQTT::shouldReceive('publish')->once();
+
+        // Not warm yet: the run does nothing, so there's nothing to keep
+        $this->sensor->save_states(['temperature' => 24]);
+        $this->assertSame(0, $automation->logs()->count());
+
+        $this->sensor->save_states(['temperature' => 26]);
+
+        $this->actingAs($this->ann)
+            ->getJson(route('automations.runs', $automation))
+            ->assertOk()
+            ->assertJsonCount(1, 'runs')
+            ->assertJsonPath('runs.0.cause', 'change')
+            ->assertJsonPath('runs.0.device', ['uuid' => $this->sensor->uuid, 'name' => 'Thermometer'])
+            ->assertJsonPath('runs.0.changed', ['temperature' => 26])
+            ->assertJsonPath('runs.0.acted', ['warm', 'lamp_on', 'thermometer'])
+            ->assertJsonPath('runs.0.states', [$this->lamp->uuid => ['on_off' => true, 'brightness' => 60]])
+            ->assertJsonPath('runs.0.rounds', 1)
+            ->assertJsonPath('cursor', null);
+
+        // Only the home's members see it
+        $bob = $this->user('bob@example.com');
+        $this->home($bob, 'Elsewhere');
+
+        $this->actingAs($bob)
+            ->getJson(route('automations.runs', $automation))
+            ->assertForbidden();
+    }
+
+    public function test_a_loops_rounds_add_up_in_one_entry_of_the_history(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-17 10:00:00'));
+        $this->lamp->save_states(['on_off' => true]);
+        $automation = $this->flat->automations()->create(['name' => 'Blink']);
+
+        MQTT::shouldReceive('publish')->times(4);
+
+        $this->actingAs($this->ann)->patchJson(route('automations.update', $automation), $this->board_of([
+            $this->block('blinking', 'loop', ['until' => false, 'amount' => 1, 'unit' => 'seconds']),
+            $this->block('flip', 'adjust', ['devices' => [$this->lamp->uuid], 'by' => [], 'toggle' => ['on_off']]),
+        ], [
+            ['blinking', 'do', 'flip'],
+        ]))->assertOk();
+
+        foreach (range(1, 3) as $round) {
+            $this->travel(1)->seconds();
+            AutomationTimer::go_off_due();
+        }
+
+        $this->actingAs($this->ann)
+            ->getJson(route('automations.runs', $automation))
+            ->assertJsonCount(2, 'runs')
+            ->assertJsonPath('runs.0.cause', 'timer')
+            ->assertJsonPath('runs.0.block_id', 'blinking')
+            ->assertJsonPath('runs.0.rounds', 3)
+            ->assertJsonPath('runs.0.started_at', '2026-12-17T10:00:01+00:00')
+            ->assertJsonPath('runs.0.at', '2026-12-17T10:00:03+00:00')
+            ->assertJsonPath('runs.0.states', [$this->lamp->uuid => ['on_off' => true]])
+            ->assertJsonPath('runs.1.cause', 'saved')
+            ->assertJsonPath('runs.1.states', [$this->lamp->uuid => ['on_off' => false]]);
+    }
+
+    public function test_run_now_does_what_holds_as_the_devices_are_and_fires_the_start_blocks(): void
+    {
+        $fan = $this->fan();
+
+        // Warm already, before the automation was there to see it
+        $this->sensor->save_states(['temperature' => 26]);
+
+        $board = $this->warm_board();
+        $board['blocks'][] = $this->block('start', 'start', []);
+        $board['blocks'][] = $this->block('fan_on', 'set_state', ['devices' => [$fan->uuid], 'state' => ['on_off' => true]]);
+        $board['wires'][] = ['id' => 'start-fan', 'source' => 'start', 'sourceHandle' => 'out', 'target' => 'fan_on', 'targetHandle' => 'in'];
+
+        $automation = $this->flat->automations()->create(['name' => 'Warm evening']);
+        $this->actingAs($this->ann)->patchJson(route('automations.update', $automation), $board)->assertOk();
+
+        // Both devices are on one board: one message
+        MQTT::shouldReceive('publish')->once();
+
+        $this->actingAs($this->ann)
+            ->postJson(route('automations.run', $automation))
+            ->assertOk();
+
+        $this->assertEquals(['on_off' => true, 'brightness' => 60], $this->lamp->fresh()->get_states()->only('on_off', 'brightness')->all());
+        $this->assertTrue($fan->fresh()->get_states()['on_off']);
+
+        $this->actingAs($this->ann)
+            ->getJson(route('automations.runs', $automation))
+            ->assertJsonPath('runs.0.cause', 'run_now')
+            ->assertJsonPath('runs.0.user.name', 'ann');
+
+        // Only someone in the home runs it, and only while it's on
+        $bob = $this->user('bob@example.com');
+        $this->home($bob, 'Elsewhere');
+
+        $this->actingAs($bob)
+            ->postJson(route('automations.run', $automation))
+            ->assertForbidden();
+
+        $automation->update(['is_enabled' => false]);
+
+        $this->actingAs($this->ann)
+            ->postJson(route('automations.run', $automation))
+            ->assertStatus(409);
+    }
+
+    public function test_an_at_block_fires_at_its_time_in_the_homes_time_zone_on_its_days(): void
+    {
+        $this->flat->update(['timezone' => 'Asia/Yerevan']);
+
+        // Friday 06:00 in Yerevan
+        $this->travelTo(Carbon::parse('2026-12-18 02:00:00'));
+
+        $automation = $this->flat->automations()->create(['name' => 'Weekday mornings', ...$this->board_of([
+            $this->block('morning', 'at', ['when' => 'time', 'time' => '07:30', 'offset' => 0, 'days' => [1, 2, 3, 4, 5]]),
+            $this->block('lamp_on', 'set_state', ['devices' => [$this->lamp->uuid], 'state' => ['on_off' => true]]),
+        ], [
+            ['morning', 'out', 'lamp_on'],
+        ])]);
+
+        $this->assertEquals(Carbon::parse('2026-12-18 03:30:00'), $automation->timers()->first()->due_at);
+
+        MQTT::shouldReceive('publish')->once();
+
+        $this->travelTo(Carbon::parse('2026-12-18 03:30:00'));
+        AutomationTimer::go_off_due();
+
+        $this->assertTrue($this->lamp->fresh()->get_states()['on_off']);
+
+        // Not on the weekend: next on Monday
+        $this->assertEquals(Carbon::parse('2026-12-21 03:30:00'), $automation->timers()->first()->due_at);
+    }
+
+    public function test_an_at_block_goes_by_the_sunset_where_the_home_is(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-17 08:00:00'));
+
+        $automation = $this->flat->automations()->create(['name' => 'Evening', ...$this->board_of([
+            $this->block('dusk', 'at', ['when' => 'sunset', 'offset' => -15]),
+            $this->block('lamp_on', 'set_state', ['devices' => [$this->lamp->uuid], 'state' => ['on_off' => true]]),
+        ], [
+            ['dusk', 'out', 'lamp_on'],
+        ])]);
+
+        // No sunset to go by until the home has its location
+        $this->assertSame(0, $automation->timers()->count());
+
+        $this->actingAs($this->ann)
+            ->patchJson(route('homes.update', $this->flat), ['timezone' => 'Asia/Yerevan', 'latitude' => 40.18, 'longitude' => 44.51])
+            ->assertOk()
+            ->assertJsonPath('home.timezone', 'Asia/Yerevan')
+            ->assertJsonPath('home.latitude', 40.18);
+
+        $sunset = date_sun_info(Carbon::parse('2026-12-17 08:00:00')->timestamp, 40.18, 44.51)['sunset'];
+
+        $this->assertSame($sunset - 15 * 60, $automation->timers()->first()->due_at->timestamp);
+
+        // A real time zone, and the location whole
+        $this->actingAs($this->ann)
+            ->patchJson(route('homes.update', $this->flat), ['timezone' => 'Mars/Olympus'])
+            ->assertJsonValidationErrors('timezone');
+
+        $this->actingAs($this->ann)
+            ->patchJson(route('homes.update', $this->flat), ['latitude' => 41, 'longitude' => null])
+            ->assertJsonValidationErrors('longitude');
+    }
+
+    public function test_a_between_block_is_on_within_its_window_and_turns_as_it_opens_and_closes(): void
+    {
+        $this->flat->update(['timezone' => 'Asia/Yerevan']);
+
+        // Thursday 21:00 in Yerevan
+        $this->travelTo(Carbon::parse('2026-12-17 17:00:00'));
+        $this->lamp->save_states(['on_off' => false]);
+
+        $automation = $this->flat->automations()->create(['name' => 'Night light', ...$this->board_of([
+            $this->block('night', 'between', [
+                'from' => ['when' => 'time', 'time' => '22:00'],
+                'to' => ['when' => 'time', 'time' => '06:00'],
+                'days' => [1, 2, 3, 4, 5, 6, 7],
+            ]),
+            $this->block('lamp_on', 'set_state', ['devices' => [$this->lamp->uuid], 'state' => ['on_off' => true]]),
+            $this->block('lamp_off', 'set_state', ['devices' => [$this->lamp->uuid], 'state' => ['on_off' => false]]),
+        ], [
+            ['night', 'out', 'lamp_on'],
+            ['night', 'else', 'lamp_off'],
+        ])]);
+
+        $this->assertEquals(Carbon::parse('2026-12-17 18:00:00'), $automation->timers()->first()->due_at);
+
+        MQTT::shouldReceive('publish')->twice();
+
+        // 22:00: it opens
+        $this->travelTo(Carbon::parse('2026-12-17 18:00:00'));
+        AutomationTimer::go_off_due();
+        $this->assertTrue($this->lamp->fresh()->get_states()['on_off']);
+        $this->assertEquals(Carbon::parse('2026-12-18 02:00:00'), $automation->timers()->first()->due_at);
+
+        // 06:00 the next morning: it closes
+        $this->travelTo(Carbon::parse('2026-12-18 02:00:05'));
+        AutomationTimer::go_off_due();
+        $this->assertFalse($this->lamp->fresh()->get_states()['on_off']);
+        $this->assertEquals(Carbon::parse('2026-12-18 18:00:00'), $automation->timers()->first()->due_at);
+    }
+
     public function test_a_loop_with_nothing_before_it_repeats_from_when_the_board_is_saved(): void
     {
         $this->travelTo(Carbon::parse('2026-12-17 10:00:00'));

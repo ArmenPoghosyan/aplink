@@ -3,8 +3,8 @@
 namespace App\Services;
 
 use App\Events\AutomationRan;
-use App\Models\{Ability, Automation, AutomationTimer, Device};
-use Illuminate\Support\Collection;
+use App\Models\{Ability, Automation, AutomationLog, AutomationTimer, Device, Scene, User};
+use Illuminate\Support\{Carbon, Collection};
 
 /**
  * One run of an automation's board: what a change of a device's state, an Every
@@ -12,7 +12,11 @@ use Illuminate\Support\Collection;
  * states its Set State blocks set are pushed together, and the Sleeps and Loop
  * rounds it reached start waiting.
  *
- * Deciding blocks: one of their outputs is on, for the states the devices have.
+ * Deciding blocks: one of their outputs is on, for the states the devices have, or
+ * the time of day.
+ *  - A Between's Then is on within its window of the day, like 22:00 to 06:00, and
+ *    Else outside it (see TimeOfDay). The moment its window opens or closes, it
+ *    turns like a device's state changing.
  *  - A Condition compares a state with a value: Then is on while it holds, Else
  *    while it doesn't. A Switch has a case for each value, the first that holds is
  *    on, or else Default. The state is the one wired into the block, or else the
@@ -26,7 +30,8 @@ use Illuminate\Support\Collection;
  *
  * The moment an output turns on, the blocks after it that do something run: a Set
  * State sets its devices' states and fires on, an Adjust raises or lowers them by
- * an amount or toggles them and fires on, a Sleep waits and fires on. A Loop repeats: while it
+ * an amount or toggles them and fires on, a Scene sets its scene's states and fires
+ * on, a Sleep waits and fires on. A Loop repeats: while it
  * counts and its state is known and doesn't hold, its Do fires every so often, and
  * once the state holds, its Done. One without "until" repeats on and on while it
  * counts, and has no Done. It starts the moment it has to repeat, or once its board
@@ -34,29 +39,34 @@ use Illuminate\Support\Collection;
  * seconds, lower the brightness by 10, until it's 0" is a Loop whose Do is wired
  * into an Adjust.
  *
- * Blocks that fire (an Every on the clock, a Sleep, a Set State, an Adjust, a Loop) make the
- * deciding block they fire into check right then, and fire its output that's on.
- * Such a block, and the Conditions, Switches and Loops after it, act only then. So
- * "every hour, if the soil is dry, water it".
+ * Blocks that fire (a Start when the automation is run by hand, an Every on the clock,
+ * an At at its time of day, a Sleep, a Set State, an Adjust, a Scene, a Loop) make the deciding block they fire into
+ * check right then, and fire its output that's on. Such a block, and the Conditions,
+ * Switches and Loops after it, act only then. So "every hour, if the soil is dry,
+ * water it".
+ *
+ * Run by hand, besides its Start blocks firing, the outputs that are on as the
+ * devices are now run the blocks after them, as if they had just turned on.
  *
  * A Sleep or a Loop started again while it waits starts over.
  *
  * A run in which blocks acted tells the automation's open board which, and along which
- * outputs it went (see AutomationRan).
+ * outputs it went (see AutomationRan), and goes into the automation's run history
+ * (see AutomationLog).
  */
 class AutomationRun
 {
 	//* The blocks of which one output is on, for the states the devices have
-	const DECIDING = ['condition', 'switch', 'and', 'or', 'not'];
+	const DECIDING = ['condition', 'switch', 'and', 'or', 'not', 'between'];
 
 	//* The blocks that compare a state: the one wired into them, or the one passed along
 	const COMPARING = ['condition', 'switch', 'loop'];
 
 	//* The blocks that fire on their own, or once they've done something
-	const FIRING = ['every', 'sleep', 'set_state', 'adjust', 'loop'];
+	const FIRING = ['start', 'every', 'at', 'sleep', 'set_state', 'adjust', 'scene', 'loop'];
 
 	//* The blocks that do something the moment an output wired into them turns on
-	const DOING = ['set_state', 'adjust', 'sleep'];
+	const DOING = ['set_state', 'adjust', 'scene', 'sleep'];
 
 	//* The board's blocks, keyed by id
 	private Collection $blocks;
@@ -82,6 +92,12 @@ class AutomationRun
 	//* keyed as "<block id>.<output>"
 	private array $acted = [];
 	private array $passed = [];
+
+	//* What set the run off, for its log: the cause and what goes with it, see AutomationLog
+	private array $cause = [];
+
+	//* The moment the Between blocks decide for: now, unless it's a moment before a window turned
+	private ?Carbon $clock = null;
 
 	public function __construct(private Automation $automation)
 	{
@@ -112,20 +128,11 @@ class AutomationRun
 		$this->values[$device->uuid] = $before->merge($changed);
 		$is = $this->outputs_on($blocks);
 
-		foreach ($blocks as $block) {
-			$id = $block['id'];
-
-			if ($block['type'] === 'loop') {
-				$this->loop_turned($block, $was[$id], $is[$id]);
-				continue;
-			}
-
-			foreach (array_diff($is[$id], $was[$id]) as $output) {
-				$this->run_after($id, $output);
-			}
-		}
+		$this->turn($blocks, $was, $is);
 
 		//* What set it off: the device's changed states, wired into the blocks that acted
+		$set_off = [];
+
 		foreach ($this->wires as $wire) {
 			$source = $this->block($wire['source'] ?? null);
 
@@ -136,27 +143,59 @@ class AutomationRun
 				&& $changed->has($wire['sourceHandle'] ?? '')
 			) {
 				$this->pass($source['id'], $wire['sourceHandle']);
+				$set_off[$wire['sourceHandle']] = $changed[$wire['sourceHandle']];
 			}
 		}
+
+		$this->cause = ['cause' => AutomationLog::CAUSE_CHANGE, 'device_id' => $device->id, 'changed' => $set_off ?: $changed->all()];
 
 		$this->finish();
 	}
 
 	/**
-	 * Run from a block whose timer went off: an Every block's tick, a Sleep's end, a Loop's next round
+	 * Run from a block whose timer went off: an Every block's tick, an At block's time, a
+	 * Between's window opening or closing, a Sleep's end, a Loop's next round
 	 *
 	 * @param string $block_id
+	 * @param Carbon $due_at when the timer was due
 	 * @return void
 	 */
-	public function wake(string $block_id): void
+	public function wake(string $block_id, Carbon $due_at): void
 	{
 		$block = $this->block($block_id);
+		$this->cause = ['cause' => AutomationLog::CAUSE_TIMER, 'block_id' => $block_id];
 
-		if (($block['type'] ?? null) === 'loop') {
-			$this->loop_round($block);
-		} else {
-			$this->fire($block_id, 'out');
+		match ($block['type'] ?? null) {
+			'loop'		=> $this->loop_round($block),
+			'between'	=> $this->window_turned($block, $due_at),
+			default		=> $this->fire($block_id, 'out'),
+		};
+
+		$this->finish();
+	}
+
+	/**
+	 * Run by hand: the Start blocks fire, and the outputs that are on, as the devices
+	 * are now, run the blocks after them as if they had just turned on
+	 *
+	 * @param User $user who ran it
+	 * @return void
+	 */
+	public function run_now(User $user): void
+	{
+		$this->cause = ['cause' => AutomationLog::CAUSE_RUN_NOW, 'user_id' => $user->id];
+
+		foreach ($this->blocks->where('type', 'start') as $start) {
+			$this->fire($start['id'], 'out');
 		}
+
+		//* What the devices and the time of day decide
+		$betweens	= $this->blocks->where('type', 'between');
+		$wires		= $this->wires_from_devices()->merge($this->wires->whereIn('source', $betweens->keys()));
+		$blocks		= [...$betweens->values()->all(), ...$this->deciding_after($wires)];
+		$is			= $this->outputs_on($blocks);
+
+		$this->turn($blocks, array_map(fn() => [], $is), $is);
 
 		$this->finish();
 	}
@@ -170,6 +209,8 @@ class AutomationRun
 	 */
 	public function start_loops(): void
 	{
+		$this->cause = ['cause' => AutomationLog::CAUSE_SAVED];
+
 		foreach ($this->blocks->where('type', 'loop') as $loop) {
 			if (!$this->acts_when_fired($loop) && $this->repeats($loop) && !$this->is_repeating($loop)) {
 				$this->loop_round($loop);
@@ -177,6 +218,51 @@ class AutomationRun
 		}
 
 		$this->finish();
+	}
+
+	/**
+	 * A Between's window opened or closed: the outputs of it and of the blocks after it
+	 * that turned on run the blocks after them
+	 *
+	 * @param array $between
+	 * @param Carbon $due_at when it turned
+	 * @return void
+	 */
+	private function window_turned(array $between, Carbon $due_at): void
+	{
+		$blocks = [$between, ...$this->deciding_after($this->wires_from($between['id']))];
+
+		$this->clock	= $due_at->copy()->subSecond();
+		$was			= $this->outputs_on($blocks);
+		$this->clock	= null;
+		$is				= $this->outputs_on($blocks);
+
+		$this->turn($blocks, $was, $is);
+	}
+
+	/**
+	 * The outputs of the blocks that turned on run the blocks after them, and the Loops
+	 * that have to repeat start, and those that no longer have to stop
+	 *
+	 * @param array<int, array> $blocks
+	 * @param array<string, array<int, string>> $was the outputs on before, keyed by the block's id
+	 * @param array<string, array<int, string>> $is the outputs on now
+	 * @return void
+	 */
+	private function turn(array $blocks, array $was, array $is): void
+	{
+		foreach ($blocks as $block) {
+			$id = $block['id'];
+
+			if ($block['type'] === 'loop') {
+				$this->loop_turned($block, $was[$id], $is[$id]);
+				continue;
+			}
+
+			foreach (array_diff($is[$id], $was[$id]) as $output) {
+				$this->run_after($id, $output);
+			}
+		}
 	}
 
 	/**
@@ -241,6 +327,10 @@ class AutomationRun
 
 			case 'adjust':
 				$this->adjust($block);
+				break;
+
+			case 'scene':
+				$this->scene($block);
 				break;
 
 			case 'sleep':
@@ -317,6 +407,26 @@ class AutomationRun
 					$this->states[$uuid][$field] = !$value;
 				}
 			}
+		}
+
+		$this->fire($block['id'], 'out');
+	}
+
+	/**
+	 * Take the states a Scene block's scene sets, and fire on
+	 *
+	 * The scene is one of the home's. One that was removed, or not picked yet, sets nothing.
+	 *
+	 * @param array $block
+	 * @return void
+	 */
+	private function scene(array $block): void
+	{
+		$uuid	= $block['data']['scene'] ?? null;
+		$scene	= $uuid ? Scene::where('home_id', $this->automation->home_id)->where('uuid', $uuid)->first() : null;
+
+		foreach ($scene?->states ?? [] as $uuid => $state) {
+			$this->states[$uuid] = [...$this->states[$uuid] ?? [], ...$state];
 		}
 
 		$this->fire($block['id'], 'out');
@@ -426,6 +536,11 @@ class AutomationRun
 			);
 		}
 
+		//* Before the states, so the runs they set off come after it
+		if ($this->acted) {
+			$this->log();
+		}
+
 		if ($this->states) {
 			$this->automation->set_states($this->states);
 		}
@@ -434,6 +549,41 @@ class AutomationRun
 		if ($this->acted) {
 			broadcast(new AutomationRan($this->automation->load('timers'), array_keys($this->acted), array_keys($this->passed)));
 		}
+	}
+
+	/**
+	 * Keep what the run did in the automation's log
+	 *
+	 * A timer that goes off over and over, like a Loop's rounds, adds its rounds to
+	 * the entry before, until something else runs the automation: the entry gets the
+	 * blocks every round acted with, and the states as the last rounds left them.
+	 *
+	 * @return void
+	 */
+	private function log(): void
+	{
+		$acted	= array_keys($this->acted);
+		$last	= $this->automation->logs()->latest('id')->first();
+
+		$another_round = $this->cause['cause'] === AutomationLog::CAUSE_TIMER
+			&& $last?->cause === AutomationLog::CAUSE_TIMER
+			&& $last->block_id === $this->cause['block_id'];
+
+		if ($another_round) {
+			$last->update([
+				'rounds'	=> $last->rounds + 1,
+				'acted'		=> array_values(array_unique([...$last->acted, ...$acted])),
+				'states'	=> array_replace_recursive($last->states ?? [], $this->states) ?: null,
+			]);
+
+			return;
+		}
+
+		$this->automation->logs()->create([
+			...$this->cause,
+			'acted'		=> $acted,
+			'states'	=> $this->states ?: null,
+		]);
 	}
 
 	/**
@@ -507,6 +657,7 @@ class AutomationRun
 			'and'		=> $this->inputs_on($block, $path)->every(fn(bool $on) => $on) ? 'out' : 'else',
 			'or'		=> $this->inputs_on($block, $path)->contains(fn(bool $on) => $on) ? 'out' : 'else',
 			'not'		=> $this->inputs_on($block, $path)->contains(fn(bool $on) => $on) ? null : 'out',
+			'between'	=> $this->automation->time_of_day()->is_between($block['data'] ?? [], $this->clock ?? now()) ? 'out' : 'else',
 			default		=> null,
 		};
 	}
@@ -645,18 +796,35 @@ class AutomationRun
 	 */
 	private function blocks_reading(Device $device, Collection $fields): array
 	{
-		$next = $this->wires
-			->filter(function (array $wire) use ($device, $fields) {
-				$source = $this->block($wire['source'] ?? null);
+		return $this->deciding_after($this->wires_from_devices()->filter(
+			fn(array $wire) => ($this->block($wire['source'])['data']['device'] ?? null) === $device->uuid
+				&& $fields->contains($wire['sourceHandle'] ?? null)
+		));
+	}
 
-				return $this->is_type($source, ['device'])
-					&& ($source['data']['device'] ?? null) === $device->uuid
-					&& $fields->contains($wire['sourceHandle'] ?? null);
-			})
-			->pluck('target')
-			->all();
+	/**
+	 * Get the wires out of the Device blocks
+	 *
+	 * @return Collection<int, array>
+	 */
+	private function wires_from_devices(): Collection
+	{
+		return $this->wires->filter(fn(array $wire) => $this->is_type($this->block($wire['source'] ?? null), ['device']));
+	}
 
-		$reached = [];
+	/**
+	 * Get the deciding blocks and Loops the wires lead into: those wired to them, those
+	 * wired after those, and so on
+	 *
+	 * Those that act only when fired into are left out.
+	 *
+	 * @param Collection<int, array> $wires
+	 * @return array<int, array> the blocks
+	 */
+	private function deciding_after(Collection $wires): array
+	{
+		$next		= $wires->pluck('target')->all();
+		$reached	= [];
 
 		while ($next) {
 			$id		= array_shift($next);

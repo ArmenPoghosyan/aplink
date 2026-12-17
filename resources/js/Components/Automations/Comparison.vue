@@ -4,7 +4,8 @@
 import { computed } from 'vue';
 import SegmentedButtons from '@/Components/Automations/SegmentedButtons.vue';
 import ValueInput from '@/Components/Automations/ValueInput.vue';
-import { operators_for, value_text } from '@/composables/use_automations';
+import { operators_for } from '@/composables/use_automations';
+import { value_text } from '@/composables/use_devices';
 
 const props = defineProps({
     // The device and the ability of the state, null while there's none

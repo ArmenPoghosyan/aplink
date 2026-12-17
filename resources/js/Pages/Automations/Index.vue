@@ -1,7 +1,7 @@
 <script setup>
-// The automations of the home on show. Each opens to its board, and the
-// home's owners switch them on or off, add new ones and remove them.
-import { computed } from 'vue';
+// The automations of the home on show. Each opens to its board, and runs now
+// on request. The home's owners switch them on or off, add new ones and remove them.
+import { computed, ref } from 'vue';
 import { Head, router } from '@inertiajs/vue3';
 import { useQuasar } from 'quasar';
 import { useStore } from 'vuex';
@@ -69,6 +69,22 @@ const switch_on = async (automation, is_enabled) => {
     }
 };
 
+// The automation running by hand right now, for its button's spinner
+const running = ref(null);
+
+const run_now = async (automation) => {
+    running.value = automation.uuid;
+
+    try {
+        await store.dispatch('automations/run', automation.uuid);
+        $q.notify({ message: `${automation.name} ran.`, icon: 'sym_r_play_arrow' });
+    } catch (error) {
+        $q.notify({ type: 'negative', message: error.response?.data?.message ?? `Couldn't run ${automation.name}. Try again.` });
+    } finally {
+        running.value = null;
+    }
+};
+
 const remove = (automation) => {
     $q.dialog({
         title: `Remove ${automation.name}?`,
@@ -119,6 +135,18 @@ const remove = (automation) => {
                         <span class="automation-row__board ellipsis">{{ board_text(automation) }}</span>
                     </span>
                 </a>
+
+                <q-btn
+                    flat
+                    round
+                    icon="sym_r_play_arrow"
+                    :aria-label="`Run ${automation.name} now`"
+                    :disable="!automation.is_enabled"
+                    :loading="running === automation.uuid"
+                    @click="run_now(automation)"
+                >
+                    <q-tooltip>{{ automation.is_enabled ? 'Run now' : 'Turn it on to run it' }}</q-tooltip>
+                </q-btn>
 
                 <MdSwitch
                     :model-value="automation.is_enabled"

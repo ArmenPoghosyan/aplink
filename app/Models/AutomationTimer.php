@@ -6,10 +6,11 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * When an automation's Every block next fires, when a Sleep block that's waiting
- * fires on, or when a Loop has its next round. automations:timers sets them off once
- * they're due: an Every block's timer then waits for its next time, the others are
- * done (a Loop's round sets the next one).
+ * When an automation's Every or At block next fires, a Between block's window next
+ * opens or closes, a Sleep block that's waiting fires on, or a Loop has its next
+ * round. automations:timers sets them off once they're due: the timer of a block that
+ * goes by the clock then waits for its next time, the others are done (a Loop's round
+ * sets the next one).
  */
 class AutomationTimer extends Model
 {
@@ -50,7 +51,7 @@ class AutomationTimer extends Model
 	}
 
 	/**
-	 * Wake the block, once: an Every block's timer moves on to its next time, the others are done
+	 * Wake the block, once: the timer of a block that goes by the clock moves on to its next time, the others are done
 	 *
 	 * Taking the timer is what lets it go off, so one that's taken already (by another
 	 * automations:timers, while a deploy restarts it) doesn't go off twice.
@@ -61,13 +62,12 @@ class AutomationTimer extends Model
 	{
 		$block	= collect($this->automation->blocks)->firstWhere('id', $this->block_id);
 		$timer	= self::whereKey($this->id)->where('due_at', $this->due_at);
+		$next	= $block ? $this->automation->next_time($block) : null;
 
-		$taken = ($block['type'] ?? null) === 'every'
-			? $timer->update(['due_at' => Automation::next_tick($block['data'])])
-			: $timer->delete();
+		$taken = $next ? $timer->update(['due_at' => $next]) : $timer->delete();
 
 		if ($taken && $block) {
-			$this->automation->wake($this->block_id);
+			$this->automation->wake($this->block_id, $this->due_at);
 		}
 	}
 }

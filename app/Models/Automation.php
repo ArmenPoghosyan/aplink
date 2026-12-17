@@ -2,7 +2,8 @@
 
 namespace App\Models;
 
-use App\Services\AutomationRun;
+use App\Helpers\ChangedBy;
+use App\Services\{AutomationRun, TimeOfDay};
 use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
@@ -19,17 +20,23 @@ use Illuminate\Support\Facades\Cache;
  * Groups only outline blocks on the board, with a title and a description.
  *
  * Blocks: [{id, type: "device", position: {x, y}, data: {device: <uuid>}},
+ *          {id, type: "start", position, data: {}},
  *          {id, type: "condition", position, data: {operator: ">", value: 25}},
  *          {id, type: "switch", position, data: {cases: [{id, operator: "<", value: 16}, ...]}},
  *          {id, type: "and", "or" or "not", position, data: {}},
  *          {id, type: "set_state", position, data: {devices: [<uuid>, ...], state: {on: true}}},
  *          {id, type: "adjust", position, data: {devices: [<uuid>, ...], by: {brightness: -10}, toggle: ["on_off"]}},
+ *          {id, type: "scene", position, data: {scene: <uuid>}},
  *          {id, type: "every" or "sleep", position, data: {amount: 5, unit: "minutes"}},
+ *          {id, type: "at", position, data: {when: "time", time: "07:30", offset: 0, days: [1, 2, 3, 4, 5]}},
+ *          {id, type: "between", position, data: {from: {when: "sunset", offset: -15}, to: {when: "time", time: "06:00"}, days}},
  *          {id, type: "loop", position, data: {until: true, operator: ">=", value: 20, amount: 1, unit: "minutes"}},
  *          {id, type: "group", position, data: {title, description, width, height}}]
  * Wires: [{id, source: <block id>, sourceHandle: <output>, target: <block id>, targetHandle: "in"}]
  *        The output is a Device block's state field, "out" (Then) or "else", a Switch
  *        case's id or "default", or a Loop's "do" or "done".
+ *
+ * The times of day of the At and Between blocks are in TimeOfDay.
  */
 class Automation extends Model
 {
@@ -40,6 +47,9 @@ class Automation extends Model
 
 	//* What an Every or a Sleep block counts in, in seconds
 	const UNITS = ['seconds' => 1, 'minutes' => 60, 'hours' => 3600];
+
+	//* The blocks that go by the clock, each with a timer for its next time
+	const CLOCK_BLOCKS = ['every', 'at', 'between'];
 
 	//* How many automations can set each other off in a row: one that switches a light on
 	//* can set off another, but two that keep switching each other stop here
@@ -115,6 +125,12 @@ class Automation extends Model
 		return $this->hasMany(AutomationTimer::class);
 	}
 
+	/** @return HasMany */
+	public function logs()
+	{
+		return $this->hasMany(AutomationLog::class);
+	}
+
 	/**
 	 * Get the channel its open board listens on, to see it at work
 	 *
@@ -178,14 +194,27 @@ class Automation extends Model
 	}
 
 	/**
-	 * Run the automation from a block whose timer went off: an Every block's tick, a Sleep's end, a Loop's next round
+	 * Run the automation by hand, as the devices are now: its Start blocks fire too
 	 *
-	 * @param string $block_id
+	 * @param User $user who ran it
 	 * @return void
 	 */
-	public function wake(string $block_id): void
+	public function run_now(User $user): void
 	{
-		(new AutomationRun($this))->wake($block_id);
+		(new AutomationRun($this))->run_now($user);
+	}
+
+	/**
+	 * Run the automation from a block whose timer went off: an Every block's tick, an At
+	 * block's time, a Between's window opening or closing, a Sleep's end, a Loop's next round
+	 *
+	 * @param string $block_id
+	 * @param Carbon|null $due_at when the timer was due; now when it's not given
+	 * @return void
+	 */
+	public function wake(string $block_id, ?Carbon $due_at = null): void
+	{
+		(new AutomationRun($this))->wake($block_id, $due_at ?? now());
 	}
 
 	/**
@@ -215,21 +244,7 @@ class Automation extends Model
 		self::$depth++;
 
 		try {
-			$devices = Device::inHome($this->home_id)
-				->whereIn('uuid', array_keys($states))
-				->where('is_passive', false)
-				->with('abilities', 'states', 'board.channel')
-				->get()
-				//* No channel until the board has announced itself with /iam
-				->filter(fn(Device $device) => $device->board->channel);
-
-			$states = $devices->mapWithKeys(function (Device $device) use ($states) {
-				$fields = $device->abilities->map(fn(Ability $ability) => Ability::get_ability_field($ability->id));
-
-				return [$device->uuid => array_intersect_key($states[$device->uuid], $fields->flip()->all())];
-			})->filter();
-
-			Device::push_states($devices->filter(fn(Device $device) => $states->has($device->uuid)), $states->all());
+			Device::set_home_states($this->home_id, $states, ChangedBy::automation($this));
 		} catch (\Throwable $th) {
 			report($th);
 		} finally {
@@ -240,25 +255,28 @@ class Automation extends Model
 	/**
 	 * Keep the timers in step with the board
 	 *
-	 * While the automation is on, each Every block has a timer for its next time.
-	 * A Sleep that's waiting and a Loop that's repeating go on, unless their block
-	 * was removed. Switched off, it has none.
+	 * While the automation is on, each Every and At block has a timer for its next
+	 * time, and each Between block for when its window next opens or closes. A Sleep
+	 * that's waiting and a Loop that's repeating go on, unless their block was
+	 * removed. Switched off, it has none.
 	 *
 	 * @return void
 	 */
 	public function set_timers(): void
 	{
 		$blocks	= collect($this->is_enabled ? $this->blocks : []);
-		$every	= $blocks->where('type', 'every');
+		$due	= $blocks->whereIn('type', self::CLOCK_BLOCKS)
+			->mapWithKeys(fn(array $block) => [$block['id'] => $this->next_time($block)])
+			->filter();
 
-		$this->timers()->whereNotIn('block_id', $blocks->whereIn('type', ['every', 'sleep', 'loop'])->pluck('id'))->delete();
+		$this->timers()->whereNotIn('block_id', $due->keys()->merge($blocks->whereIn('type', ['sleep', 'loop'])->pluck('id')))->delete();
 
-		if ($every->isNotEmpty()) {
+		if ($due->isNotEmpty()) {
 			AutomationTimer::upsert(
-				$every->map(fn(array $block) => [
+				$due->map(fn(Carbon $due_at, string $block_id) => [
 					'automation_id'	=> $this->id,
-					'block_id'		=> $block['id'],
-					'due_at'		=> self::next_tick($block['data']),
+					'block_id'		=> $block_id,
+					'due_at'		=> $due_at,
 				])->values()->all(),
 				['automation_id', 'block_id'],
 				['due_at'],
@@ -275,6 +293,35 @@ class Automation extends Model
 	public static function seconds(array $data): int
 	{
 		return max(1, (int) ($data['amount'] ?? 1)) * (self::UNITS[$data['unit'] ?? ''] ?? 1);
+	}
+
+	/**
+	 * Get when a block that goes by the clock next fires: an Every or an At block, or a
+	 * Between block's window next opens or closes
+	 *
+	 * @param array $block
+	 * @return Carbon|null none for another block, or one with no time to come
+	 */
+	public function next_time(array $block): ?Carbon
+	{
+		$data = $block['data'] ?? [];
+
+		return match ($block['type'] ?? null) {
+			'every'		=> self::next_tick($data),
+			'at'		=> $this->time_of_day()->next_at($data, now()),
+			'between'	=> $this->time_of_day()->next_turn($data, now()),
+			default		=> null,
+		};
+	}
+
+	/**
+	 * Get the home's times of day, which the At and Between blocks go by
+	 *
+	 * @return TimeOfDay
+	 */
+	public function time_of_day(): TimeOfDay
+	{
+		return new TimeOfDay($this->home);
 	}
 
 	/**

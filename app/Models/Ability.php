@@ -71,6 +71,27 @@ class Ability extends Model
 	}
 
 	/**
+	 * Check whether the field is a reading, like a temperature: measured by the device, never set
+	 *
+	 * @param string $field
+	 * @return bool
+	 */
+	public static function is_reading(string $field): bool
+	{
+		return in_array($field, self::reading_fields(), true);
+	}
+
+	/**
+	 * Get the fields that are readings, like temperature
+	 *
+	 * @return array<int, string>
+	 */
+	public static function reading_fields(): array
+	{
+		return collect(config('device.abilities', []))->where('control.type', 'reading')->pluck('field')->values()->all();
+	}
+
+	/**
 	 * Get the ability value in the correct type representation
 	 *
 	 * @param string|int $field

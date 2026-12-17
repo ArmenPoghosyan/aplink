@@ -30,7 +30,7 @@ class InitTest extends TestCase
             ->assertOk()
             ->assertJsonPath('user', ['uuid' => $ann->uuid, 'name' => 'ann', 'email' => 'ann@example.com'])
             ->assertJsonPath('current_home_uuid', $flat->uuid)
-            ->assertJsonPath('homes', [['uuid' => $flat->uuid, 'name' => 'Flat', 'can_manage' => true]])
+            ->assertJsonPath('homes', [['uuid' => $flat->uuid, 'name' => 'Flat', 'timezone' => 'UTC', 'latitude' => null, 'longitude' => null, 'can_manage' => true]])
             ->assertJsonPath('rooms', [['uuid' => $kitchen->uuid, 'home_uuid' => $flat->uuid, 'name' => 'Kitchen']])
             ->assertJsonPath('devices.*.name', ['Ceiling light', 'Desk lamp'])
             ->assertJsonPath('devices.*.home_uuid', [$flat->uuid, null])

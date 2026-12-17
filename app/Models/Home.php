@@ -13,6 +13,19 @@ class Home extends Model
 
 	protected $fillable = [
 		'name',
+		'timezone',
+		'latitude',
+		'longitude',
+	];
+
+	protected $casts = [
+		'latitude'	=> 'float',
+		'longitude'	=> 'float',
+	];
+
+	//* Until it's set, the server's
+	protected $attributes = [
+		'timezone'	=> 'UTC',
 	];
 
 	/**
@@ -73,6 +86,12 @@ class Home extends Model
 	public function automations()
 	{
 		return $this->hasMany(Automation::class);
+	}
+
+	/** @return HasMany */
+	public function scenes()
+	{
+		return $this->hasMany(Scene::class);
 	}
 
 	/** @return HasManyThrough */

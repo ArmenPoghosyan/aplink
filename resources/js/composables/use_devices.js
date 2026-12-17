@@ -56,6 +56,24 @@ export function is_active(device, abilities) {
     return slider ? Number(device.state[slider.field] ?? 0) > (slider.min ?? 0) : false;
 }
 
+// A state's value as people read it, e.g. "On", "70%", "Rainbow"
+export function value_text(device, ability, value) {
+    if (value === undefined || value === null) {
+        return '—';
+    }
+
+    switch (ability.control.type) {
+        case 'toggle':
+            return value ? 'On' : 'Off';
+        case 'color':
+            return int_to_hex(value).toUpperCase();
+        case 'mode':
+            return mode_options(device, ability).find((option) => option.value === value)?.label ?? String(value);
+        default:
+            return `${value}${ability.control.unit ?? ''}`;
+    }
+}
+
 // What the device measures and has reported, e.g. its temperature and humidity
 export function device_readings(device, abilities) {
     return device_controls(device, abilities)

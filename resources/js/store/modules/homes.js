@@ -79,7 +79,9 @@ export default {
         // Resolves to the new home. It takes in the user's boards that were in
         // no home, so everything is loaded again.
         async create({ dispatch }, name) {
-            const { data } = await axios.post(route('homes.store'), { name });
+            // The automations' times of day go by it: this device's, until it's changed
+            const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+            const { data } = await axios.post(route('homes.store'), { name, timezone });
 
             await dispatch('app/refresh', null, { root: true });
 
@@ -88,6 +90,13 @@ export default {
 
         async rename({ commit }, { uuid, name }) {
             const { data } = await axios.patch(route('homes.update', uuid), { name });
+
+            commit('put_home', data.home);
+        },
+
+        // Any of timezone, latitude and longitude (both or neither)
+        async update({ commit }, { uuid, changes }) {
+            const { data } = await axios.patch(route('homes.update', uuid), changes);
 
             commit('put_home', data.home);
         },

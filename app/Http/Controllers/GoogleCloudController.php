@@ -2,9 +2,10 @@
 
 namespace App\Http\Controllers;
 
-use App\Helpers\Consts;
-use App\Models\{Ability, Device};
+use App\Helpers\{ChangedBy, Consts};
+use App\Models\{Ability, Device, Scene};
 use Illuminate\Http\{JsonResponse, Request};
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 
@@ -114,10 +115,23 @@ class GoogleCloudController extends Controller
 			//
 		;
 
-		//
+		//* Each scene of the user's homes is one more device, that only turns on
+		$scenes = $this->scenes()->map(fn(Scene $scene) => [
+			'id'							=> $scene->uuid,
+			'type'							=> 'action.devices.types.SCENE',
+			'traits'						=> ['action.devices.traits.Scene'],
+			'attributes'					=> ['sceneReversible' => false],
+			'willReportState'				=> false,
+			'notificationSupportedByAgent'	=> false,
+			'name'							=> [
+				'name'			=> $scene->name,
+				'nicknames'		=> [$scene->name],
+			],
+		]);
+
 		return $this->response([
 			'agentUserId'	=> (string) $user->id,
-			"devices"		=> $devices,
+			"devices"		=> $devices->concat($scenes->values())->values(),
 		]);
 	}
 
@@ -142,8 +156,11 @@ class GoogleCloudController extends Controller
 			//
 		;
 
+		//* A scene has no state of its own
+		$scenes = $this->scenes($ids->diff($devices->keys()))->map(fn() => ['status' => 'SUCCESS', 'online' => true]);
+
 		return $this->response([
-			'devices'	=> (object) $devices->all(),
+			'devices'	=> (object) ($devices->all() + $scenes->all()),
 		]);
 	}
 
@@ -165,15 +182,67 @@ class GoogleCloudController extends Controller
 			//
 		;
 
-		$results = $commands->flatMap(function ($command) use ($devices) {
+		$scenes = $this->scenes($ids->diff($devices->keys()));
+
+		$results = $commands->flatMap(function ($command) use ($devices, $scenes) {
 			return collect($command['devices'] ?? [])->pluck('id')->filter()->map(
-				fn($id) => ['ids' => [$id]] + $this->execute_device($devices->get($id), $command['execution'] ?? [])
+				fn($id) => ['ids' => [$id]] + ($scenes->has($id)
+					? $this->execute_scene($scenes->get($id), $command['execution'] ?? [])
+					: $this->execute_device($devices->get($id), $command['execution'] ?? []))
 			);
 		});
 
 		return $this->response([
 			'commands'	=> $results->values(),
 		]);
+	}
+
+	/**
+	 * Set a scene, when it's asked to
+	 *
+	 * @param Scene $scene
+	 * @param array $executions
+	 * @return array
+	 */
+	private function execute_scene(Scene $scene, array $executions): array
+	{
+		$activates = collect($executions)->contains(
+			fn($execution) => ($execution['command'] ?? null) === 'action.devices.commands.ActivateScene'
+				&& !data_get($execution, 'params.deactivate', false)
+		);
+
+		//* Scenes aren't reversible: there's nothing to undo them to
+		if (!$activates) {
+			return ['status' => 'ERROR', 'errorCode' => 'functionNotSupported'];
+		}
+
+		try {
+			$scene->activate(ChangedBy::google(auth_user()));
+		} catch (\Throwable $th) {
+			report($th);
+			return ['status' => 'ERROR', 'errorCode' => 'transientError'];
+		}
+
+		return ['status' => 'SUCCESS'];
+	}
+
+	/**
+	 * Get the scenes of the user's homes, keyed by uuid
+	 *
+	 * @param Collection<int, string>|null $uuids only these; all of them when null
+	 * @return Collection<string, Scene>
+	 */
+	private function scenes(?Collection $uuids = null): Collection
+	{
+		if ($uuids !== null && $uuids->isEmpty()) {
+			return collect();
+		}
+
+		return Scene::whereIn('home_id', auth_user()->homes()->pluck('homes.id'))
+			->when($uuids !== null, fn($query) => $query->whereIn('uuid', $uuids))
+			->orderBy('name')
+			->get()
+			->keyBy('uuid');
 	}
 
 	/**
@@ -245,7 +314,7 @@ class GoogleCloudController extends Controller
 		}
 
 		try {
-			$device->push_state($state);
+			$device->push_state($state, ChangedBy::google(auth_user()));
 		} catch (\Throwable $th) {
 			report($th);
 			return ['status' => 'ERROR', 'errorCode' => 'transientError'];

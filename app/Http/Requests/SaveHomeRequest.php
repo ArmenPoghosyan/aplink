@@ -6,7 +6,7 @@ use App\Models\Home;
 use Illuminate\Foundation\Http\FormRequest;
 
 /**
- * Creates a home, or renames an existing one
+ * Creates a home, or changes an existing one's name, time zone or location
  */
 class SaveHomeRequest extends FormRequest
 {
@@ -29,7 +29,12 @@ class SaveHomeRequest extends FormRequest
 	public function rules(): array
 	{
 		return [
-			'name'	=> 'required|string|max:255',
+			'name'		=> [$this->route('home') ? 'sometimes' : 'required', 'string', 'max:255'],
+			'timezone'	=> ['sometimes', 'required', 'timezone:all'],
+
+			//* Both or neither
+			'latitude'	=> ['sometimes', 'nullable', 'numeric', 'between:-90,90', 'required_with:longitude'],
+			'longitude'	=> ['sometimes', 'nullable', 'numeric', 'between:-180,180', 'required_with:latitude'],
 		];
 	}
 }

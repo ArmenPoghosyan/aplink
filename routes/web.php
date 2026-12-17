@@ -8,6 +8,7 @@ use App\Http\Controllers\HomeController;
 use App\Http\Controllers\InitController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RoomController;
+use App\Http\Controllers\SceneController;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -36,12 +37,21 @@ Route::middleware(['auth', 'verified'])->group(function () {
 		Route::patch('/devices/state', [DeviceController::class, 'states'])->name('devices.states');
 		Route::patch('/devices/{device:uuid}', [DeviceController::class, 'update'])->name('devices.update');
 		Route::patch('/devices/{device:uuid}/state', [DeviceController::class, 'state'])->name('devices.state');
+		Route::get('/devices/{device:uuid}/history', [DeviceController::class, 'history'])->name('devices.history');
+		Route::get('/devices/{device:uuid}/readings', [DeviceController::class, 'readings'])->name('devices.readings');
 
 		Route::get('/automations', [AutomationController::class, 'index'])->name('automations.index');
 		Route::get('/automations/{automation:uuid}', [AutomationController::class, 'edit'])->name('automations.edit');
 		Route::post('/homes/{home}/automations', [AutomationController::class, 'store'])->name('homes.automations.store');
 		Route::patch('/automations/{automation:uuid}', [AutomationController::class, 'update'])->name('automations.update');
 		Route::delete('/automations/{automation:uuid}', [AutomationController::class, 'destroy'])->name('automations.destroy');
+		Route::get('/automations/{automation:uuid}/runs', [AutomationController::class, 'runs'])->name('automations.runs');
+		Route::post('/automations/{automation:uuid}/run', [AutomationController::class, 'run'])->name('automations.run');
+
+		Route::post('/homes/{home}/scenes', [SceneController::class, 'store'])->name('homes.scenes.store');
+		Route::patch('/scenes/{scene:uuid}', [SceneController::class, 'update'])->name('scenes.update');
+		Route::delete('/scenes/{scene:uuid}', [SceneController::class, 'destroy'])->name('scenes.destroy');
+		Route::post('/scenes/{scene:uuid}/activate', [SceneController::class, 'activate'])->name('scenes.activate');
 
 		Route::get('/boards', [BoardController::class, 'index'])->name('boards.index');
 		Route::post('/boards/{board:uuid}/ping', [BoardController::class, 'ping'])->name('boards.ping');
