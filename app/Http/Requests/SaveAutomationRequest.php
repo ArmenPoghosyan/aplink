@@ -66,7 +66,6 @@ class SaveAutomationRequest extends FormRequest
 			//* has a device instead).
 			'blocks.*.data.device'	=> ['nullable', 'required_if:blocks.*.type,device', 'string', Rule::in($devices->keys())],
 			'blocks.*.data.devices'		=> 'nullable|array|max:50',
-			'blocks.*.data.devices.*'	=> ['string', 'distinct', Rule::in($devices->keys())],
 			'blocks.*.data.operator'	=> ['nullable', Rule::in(Automation::OPERATORS)],
 			'blocks.*.data.value'	=> ['nullable', $this->switch_or_number(...)],
 			//* A Switch's cases, each with an output of its own
@@ -138,7 +137,7 @@ class SaveAutomationRequest extends FormRequest
 	}
 
 	/**
-	 * Get the rules of the states the blocks sent change: those their devices have
+	 * Get the rules of the devices each block sent changes, and of the states it changes: those its devices have
 	 *
 	 * A Set State block sets them to values, an Adjust block raises or lowers its devices'
 	 * numbers (a brightness...) by an amount, at most from one end of the state to the other.
@@ -152,6 +151,10 @@ class SaveAutomationRequest extends FormRequest
 		$rules = [];
 
 		foreach (is_array($blocks) ? $blocks : [] as $index => $block) {
+			//* A block takes each of the home's devices once, other blocks can take it too
+			//* ("distinct" on blocks.*.data.devices.* would compare the devices of all the blocks)
+			$rules["blocks.{$index}.data.devices.*"] = ['string', 'distinct', Rule::in($devices->keys())];
+
 			$uuids	= $block['data']['devices'] ?? [$block['data']['device'] ?? null];
 			$picked	= collect(is_array($uuids) ? $uuids : [])
 				->map(fn($uuid) => is_string($uuid) ? $devices->get($uuid) : null)

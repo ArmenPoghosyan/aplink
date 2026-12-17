@@ -443,6 +443,28 @@ class AutomationTest extends TestCase
         }
     }
 
+    public function test_blocks_can_change_the_same_device_but_each_takes_it_once(): void
+    {
+        $automation = $this->flat->automations()->create(['name' => 'Fade out']);
+
+        $board = $this->board_of([
+            $this->block('dimmer', 'adjust', ['devices' => [$this->lamp->uuid], 'by' => ['brightness' => -10]]),
+            $this->block('bright', 'set_state', ['devices' => [$this->lamp->uuid], 'state' => ['brightness' => 100]]),
+        ], []);
+
+        $this->actingAs($this->ann)
+            ->patchJson(route('automations.update', $automation), $board)
+            ->assertOk();
+
+        // Twice in one block, it would be lowered twice
+        $board['blocks'][0]['data']['devices'][] = $this->lamp->uuid;
+
+        $this->actingAs($this->ann)
+            ->patchJson(route('automations.update', $automation), $board)
+            ->assertJsonValidationErrors('blocks.0.data.devices.1')
+            ->assertJsonMissingValidationErrors('blocks.1.data.devices.0');
+    }
+
     public function test_a_set_state_sets_the_same_states_on_several_devices(): void
     {
         $fan = $this->fan();
