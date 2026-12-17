@@ -1,18 +1,17 @@
 <script setup>
-// A condition on an automation's board: the device state wired into it is
-// compared with a value. The moment that turns true its Then output fires,
-// the moment it turns false its Else output. With another block firing into
-// it, e.g. another condition's Else ("else if"), it checks only when that one
-// fires instead: Then if it's true at that moment, Else if not. Numbers
-// compare with =, ≠, >, <, ≥ and ≤; on or off, choices and colours with = and ≠.
-import { computed, inject, watch } from 'vue';
-import { Handle, Position, useNodeConnections, useVueFlow } from '@vue-flow/core';
-import { useStore } from 'vuex';
+// A condition on an automation's board: a device's state is compared with a
+// value. The state is the one wired into it, or else the one the block before
+// it compares, passed along: so from one condition's Else into another is
+// "else if". Wired after another block's output, it counts only while that
+// output is on. The moment it holds its Then output turns on, the moment it
+// doesn't its Else. With a block firing into it (an Every, a Set State, a
+// Sleep, a Loop) it checks only when that one fires instead.
+import { inject } from 'vue';
+import { Handle, Position, useVueFlow } from '@vue-flow/core';
 import BlockCard from '@/Components/Automations/BlockCard.vue';
 import BlockOutput from '@/Components/Automations/BlockOutput.vue';
-import SegmentedButtons from '@/Components/Automations/SegmentedButtons.vue';
-import ValueInput from '@/Components/Automations/ValueInput.vue';
-import { operators_for, value_text } from '@/composables/use_automations';
+import Comparison from '@/Components/Automations/Comparison.vue';
+import { on_new_state, restarted, use_compared_state } from '@/composables/use_automations';
 
 defineOptions({ inheritAttrs: false });
 
@@ -32,83 +31,44 @@ const props = defineProps({
     },
 });
 
-const store = useStore();
 const editable = inject('editable');
-const { findNode, updateNodeData } = useVueFlow();
+const { updateNodeData } = useVueFlow();
 
-// What's wired in: the device state it compares, and blocks that fire into it
-const inputs = useNodeConnections({ handleType: 'target', handleId: 'in' });
-
-const state_input = computed(() => inputs.value.find((input) => findNode(input.source)?.type === 'device'));
-const checks_when_fired = computed(() => inputs.value.length > (state_input.value ? 1 : 0));
-
-const field = computed(() => state_input.value?.sourceHandle ?? null);
-const device = computed(() => {
-    const source = state_input.value && findNode(state_input.value.source);
-
-    return source ? store.getters['devices/find'](source.data.device) : null;
-});
-const ability = computed(() => {
-    const ability = device.value && field.value && store.state.catalog.abilities[field.value];
-
-    return ability ? { field: field.value, ...ability } : null;
-});
-
-const operators = computed(() => operators_for(ability.value));
+const { device, ability, is_passed, fired_only } = use_compared_state(props.id);
 
 const set = (changes) => updateNodeData(props.id, changes);
 
-// Wired to another state, the value starts over, and so does an operator the
-// new state can't use
-let last_field = field.value;
-
-watch(field, (now) => {
-    if (now && last_field && now !== last_field) {
-        const kept = operators.value.some((operator) => operator.value === props.data.operator);
-
-        set({ operator: kept ? props.data.operator : '=', value: null });
-    }
-
-    if (now) {
-        last_field = now;
-    }
-});
+on_new_state(ability, () => set(restarted(props.data, ability.value)));
 </script>
 
 <template>
-    <BlockCard :id="id" title="Condition" :subtitle="ability ? `${device.name} · ${ability.control.label}` : 'Wire a state in'" icon="sym_r_rule" tone="violet" :selected="selected">
+    <BlockCard
+        :id="id"
+        title="Condition"
+        :subtitle="ability ? `${device.name} · ${ability.control.label}` : 'Wire a state in'"
+        icon="sym_r_rule"
+        tone="violet"
+        :selected="selected"
+    >
         <Handle id="in" type="target" :position="Position.Left" />
 
         <div class="condition">
-            <div v-if="ability" class="condition__now">
-                Now <strong>{{ value_text(device, ability, device.state[ability.field]) }}</strong>
-            </div>
-            <div v-else class="condition__now">Wire a device's state into this block to compare it.</div>
+            <Comparison
+                :device="device"
+                :ability="ability"
+                :is-passed="is_passed"
+                :operator="data.operator"
+                :value="data.value"
+                :disabled="!editable"
+                @update="set"
+            />
 
-            <template v-if="ability">
-                <SegmentedButtons
-                    :options="operators"
-                    :model-value="data.operator"
-                    label="Compare"
-                    :disabled="!editable"
-                    @update:model-value="set({ operator: $event })"
-                />
-
-                <ValueInput
-                    :device="device"
-                    :ability="ability"
-                    :model-value="data.value"
-                    :disabled="!editable"
-                    @update:model-value="set({ value: $event })"
-                />
-            </template>
-
-            <div v-if="checks_when_fired" class="condition__now">Checks each time a block fires into it.</div>
+            <div v-if="fired_only" class="condition__note">Checks each time a block fires into it.</div>
         </div>
 
         <!-- "out" is Then's id since before Else -->
-        <BlockOutput handle="out" name="Then" :when="checks_when_fired ? 'is true' : 'turns true'" />
-        <BlockOutput handle="else" name="Else" :when="checks_when_fired ? 'is false' : 'turns false'" />
+        <BlockOutput handle="out" name="Then" :when="fired_only ? 'is true' : 'turns true'" />
+        <BlockOutput handle="else" name="Else" :when="fired_only ? 'is false' : 'turns false'" />
     </BlockCard>
 </template>
 
@@ -120,14 +80,8 @@ watch(field, (now) => {
     padding: 4px 16px 8px;
 }
 
-.condition__now {
+.condition__note {
     font-size: 13px;
     color: var(--md-on-surface-variant);
 }
-
-.condition__now strong {
-    color: var(--md-on-surface);
-    font-weight: 500;
-}
-
 </style>

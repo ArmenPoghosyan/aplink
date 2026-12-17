@@ -1,3 +1,6 @@
+import { computed, watch } from 'vue';
+import { useVueFlow } from '@vue-flow/core';
+import { useStore } from 'vuex';
 import { int_to_hex, mode_options } from '@/composables/use_devices';
 
 // What the blocks of an automation's board show and compare. A state that is
@@ -24,10 +27,16 @@ export const UNITS = [
     { value: 'hours', label: 'hours' },
 ];
 
-// The blocks that are true or false. Wired into an AND or an OR, they tell it
-// whether they are; the others fire into it, so it checks right then. Into a
-// Condition, all but the device state it compares fire.
-export const TRUTH_BLOCKS = ['condition', 'and', 'or'];
+// The blocks of which one output is on: Then or Else, a Switch's case or Default, a NOT's
+export const DECIDING = ['condition', 'switch', 'and', 'or', 'not'];
+
+// The blocks that compare a state: the one wired into them, or else the one the
+// block before them compares, passed along
+export const COMPARING = ['condition', 'switch', 'loop'];
+
+// The blocks that fire on their own, or once they've done something. What they
+// fire into checks right then.
+export const FIRING = ['every', 'sleep', 'set_state', 'loop'];
 
 // How long an Every or a Sleep block counts, e.g. "5 minutes", "1 hour"
 export const duration_text = ({ amount, unit }) => `${amount} ${amount === 1 ? unit.slice(0, -1) : unit}`;
@@ -93,11 +102,14 @@ export function starting_value(device, ability) {
 export const block_defaults = {
     device: () => ({ device: null }),
     condition: () => ({ operator: '=', value: null }),
+    switch: () => ({ cases: [new_case()] }),
     and: () => ({}),
     or: () => ({}),
-    set_state: () => ({ device: null, state: {} }),
+    not: () => ({}),
+    set_state: () => ({ devices: [], state: {} }),
     every: () => ({ amount: 5, unit: 'minutes' }),
     sleep: () => ({ amount: 30, unit: 'seconds' }),
+    loop: () => ({ operator: '=', value: null, amount: 1, unit: 'minutes' }),
     // A size on the grid
     group: () => ({ title: '', description: '', width: GRID * 20, height: GRID * 13 }),
 };
@@ -105,14 +117,123 @@ export const block_defaults = {
 // Unique on the board, also without a secure context for crypto.randomUUID()
 export const block_id = (type) => `${type}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
-// The blocks that fire out, and those that take what's fired into them
-const FIRE_OUT = ['condition', 'and', 'or', 'every', 'set_state', 'sleep'];
-const TAKE_IN = ['condition', 'and', 'or', 'set_state', 'sleep'];
+// A Switch's new case. Its id names its output.
+export const new_case = () => ({ id: block_id('case'), operator: '=', value: null });
 
-// A device's state goes into a condition. What fires out goes into a
-// condition (so "else if"), an AND, an OR, a Set State or a Sleep, but not
-// back into the same block.
-export const can_wire = (connection, { sourceNode, targetNode }) =>
-    sourceNode.id !== targetNode.id &&
-    ((sourceNode.type === 'device' && targetNode.type === 'condition') ||
-        (FIRE_OUT.includes(sourceNode.type) && TAKE_IN.includes(targetNode.type)));
+// What can be wired into what, never back into the same block:
+// - a device's state into a block that compares it, or into a NOT (its on or off)
+// - a deciding block's output on into another, into a Loop (which counts only
+//   while it's on), a Set State or a Sleep
+// - what fires into the blocks that check right then, a Set State or a Sleep
+export function can_wire(connection, { sourceNode, targetNode }) {
+    const target = targetNode.type;
+
+    if (sourceNode.id === targetNode.id) {
+        return false;
+    }
+
+    if (sourceNode.type === 'device') {
+        return [...COMPARING, 'not'].includes(target);
+    }
+
+    if (DECIDING.includes(sourceNode.type)) {
+        return [...COMPARING, 'and', 'or', 'not', 'set_state', 'sleep'].includes(target);
+    }
+
+    return FIRING.includes(sourceNode.type) && [...COMPARING, 'and', 'or', 'set_state', 'sleep'].includes(target);
+}
+
+// The device state a Condition, a Switch or a Loop compares: the one wired into
+// it, or else the one the block before it compares, passed along.
+// { device: uuid, field, passed: whether it comes from the block before }
+export function compared_state(id, { findNode, edges }, seen = new Set()) {
+    if (seen.has(id)) {
+        return null;
+    }
+
+    seen.add(id);
+
+    const inputs = edges.filter((edge) => edge.target === id);
+    const own = inputs.find((edge) => findNode(edge.source)?.type === 'device');
+
+    if (own) {
+        return { device: findNode(own.source).data.device, field: own.sourceHandle, passed: seen.size > 1 };
+    }
+
+    for (const input of inputs) {
+        const state = COMPARING.includes(findNode(input.source)?.type) && compared_state(input.source, { findNode, edges }, seen);
+
+        if (state) {
+            return state;
+        }
+    }
+
+    return null;
+}
+
+// Whether a block acts only when fired into: a block that fires is wired into
+// it, or it compares and is wired after such a block
+export function acts_when_fired(id, { findNode, edges }, seen = new Set()) {
+    if (seen.has(id)) {
+        return false;
+    }
+
+    seen.add(id);
+
+    const compares = COMPARING.includes(findNode(id)?.type);
+
+    return edges.some((edge) => {
+        const source = findNode(edge.source)?.type;
+
+        return (
+            edge.target === id &&
+            (FIRING.includes(source) || (compares && DECIDING.includes(source) && acts_when_fired(edge.source, { findNode, edges }, seen)))
+        );
+    });
+}
+
+// For a block that compares a state: the device and the ability of the state
+// it compares, whether it's passed along from the block before, and whether
+// the block acts only when fired into
+export function use_compared_state(id) {
+    const store = useStore();
+    const { findNode, edges } = useVueFlow();
+
+    const state = computed(() => compared_state(id, { findNode, edges: edges.value }));
+    const device = computed(() => (state.value ? store.getters['devices/find'](state.value.device) : null));
+    const ability = computed(() => {
+        const ability = device.value && store.state.catalog.abilities[state.value.field];
+
+        return ability ? { field: state.value.field, ...ability } : null;
+    });
+    const is_passed = computed(() => Boolean(state.value?.passed));
+    const fired_only = computed(() => acts_when_fired(id, { findNode, edges: edges.value }));
+
+    return { device, ability, is_passed, fired_only };
+}
+
+// A comparison { operator, value } once it compares another state: its value
+// starts over, and so does an operator the new state can't use
+export const restarted = ({ operator }, ability) => ({
+    operator: operators_for(ability).some((usable) => usable.value === operator) ? operator : '=',
+    value: null,
+});
+
+// Calls restart() each time a block comes to compare another state than before.
+// Not when it gets its first one, nor when it's unwired and wired back the same.
+export function on_new_state(ability, restart) {
+    let last_field = ability.value?.field ?? null;
+
+    watch(
+        () => ability.value?.field ?? null,
+        (now) => {
+            if (now && last_field && now !== last_field) {
+                restart();
+            }
+
+            if (now) {
+                last_field = now;
+            }
+        },
+    );
+}

@@ -15,7 +15,7 @@ use Illuminate\Validation\Rule;
 class SaveAutomationRequest extends FormRequest
 {
 	//* The kinds of blocks on a board. A group is an outline with a title around other blocks.
-	const BLOCK_TYPES = ['device', 'condition', 'and', 'or', 'set_state', 'every', 'sleep', 'group'];
+	const BLOCK_TYPES = ['device', 'condition', 'switch', 'and', 'or', 'not', 'set_state', 'every', 'sleep', 'loop', 'group'];
 
 	/**
 	 * Determine if the user is authorized to make this request.
@@ -60,15 +60,24 @@ class SaveAutomationRequest extends FormRequest
 			'blocks.*.position'		=> 'required|array:x,y',
 			'blocks.*.position.x'	=> 'required|numeric',
 			'blocks.*.position.y'	=> 'required|numeric',
-			'blocks.*.data'			=> 'present|array:device,operator,value,state,amount,unit,title,description,width,height',
-			//* A Device block shows one of the home's devices. A Set State block may not have one yet.
+			'blocks.*.data'			=> 'present|array:device,devices,operator,value,cases,state,amount,unit,title,description,width,height',
+			//* A Device block shows one of the home's devices. A Set State block sets the same states on
+			//* some of them, maybe none yet (one saved before it could take more has a device instead).
 			'blocks.*.data.device'	=> ['nullable', 'required_if:blocks.*.type,device', 'string', Rule::in($devices->keys())],
+			'blocks.*.data.devices'		=> 'nullable|array|max:50',
+			'blocks.*.data.devices.*'	=> ['string', 'distinct', Rule::in($devices->keys())],
 			'blocks.*.data.operator'	=> ['nullable', Rule::in(Automation::OPERATORS)],
 			'blocks.*.data.value'	=> ['nullable', $this->switch_or_number(...)],
+			//* A Switch's cases, each with an output of its own
+			'blocks.*.data.cases'				=> 'nullable|array|max:12',
+			'blocks.*.data.cases.*'				=> 'array:id,operator,value',
+			'blocks.*.data.cases.*.id'			=> 'required|string|max:64',
+			'blocks.*.data.cases.*.operator'	=> ['required', Rule::in(Automation::OPERATORS)],
+			'blocks.*.data.cases.*.value'		=> ['nullable', $this->switch_or_number(...)],
 			'blocks.*.data.state'	=> 'nullable|array',
-			//* How often an Every block fires, how long a Sleep waits
-			'blocks.*.data.amount'	=> 'nullable|required_if:blocks.*.type,every,sleep|integer|between:1,999',
-			'blocks.*.data.unit'	=> ['nullable', 'required_if:blocks.*.type,every,sleep', Rule::in(array_keys(Automation::UNITS))],
+			//* How often an Every block fires, how long a Sleep waits, how long a Loop waits between rounds
+			'blocks.*.data.amount'	=> 'nullable|required_if:blocks.*.type,every,sleep,loop|integer|between:1,999',
+			'blocks.*.data.unit'	=> ['nullable', 'required_if:blocks.*.type,every,sleep,loop', Rule::in(array_keys(Automation::UNITS))],
 			//* A group's title, description and size
 			'blocks.*.data.title'		=> 'nullable|string|max:255',
 			'blocks.*.data.description'	=> 'nullable|string|max:2000',
@@ -127,7 +136,7 @@ class SaveAutomationRequest extends FormRequest
 	}
 
 	/**
-	 * Get the rules of the states each Set State block sent sets: only its device's, with their values
+	 * Get the rules of the states each Set State block sent sets: those its devices have, with their values
 	 *
 	 * @param mixed $blocks
 	 * @param Collection<string, Device> $devices the home's, keyed by uuid
@@ -138,11 +147,13 @@ class SaveAutomationRequest extends FormRequest
 		$rules = [];
 
 		foreach (is_array($blocks) ? $blocks : [] as $index => $block) {
-			$uuid	= $block['data']['device'] ?? null;
-			$device	= is_string($uuid) ? $devices->get($uuid) : null;
+			$uuids	= $block['data']['devices'] ?? [$block['data']['device'] ?? null];
+			$picked	= collect(is_array($uuids) ? $uuids : [])
+				->map(fn($uuid) => is_string($uuid) ? $devices->get($uuid) : null)
+				->filter();
 
-			if (($block['type'] ?? null) === 'set_state' && $device) {
-				$rules = [...$rules, ...UpdateDeviceStateRequest::state_rules($device, "blocks.{$index}.data.state", required: false)];
+			if (($block['type'] ?? null) === 'set_state' && $picked->isNotEmpty()) {
+				$rules = [...$rules, ...UpdateDeviceStateRequest::state_rules($picked->values(), "blocks.{$index}.data.state", required: false)];
 			}
 		}
 

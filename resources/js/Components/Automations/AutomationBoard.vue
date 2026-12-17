@@ -18,10 +18,13 @@ import DeviceBlock from '@/Components/Automations/DeviceBlock.vue';
 import EveryBlock from '@/Components/Automations/EveryBlock.vue';
 import GroupBlock from '@/Components/Automations/GroupBlock.vue';
 import LogicBlock from '@/Components/Automations/LogicBlock.vue';
+import LoopBlock from '@/Components/Automations/LoopBlock.vue';
+import NotBlock from '@/Components/Automations/NotBlock.vue';
 import SetStateBlock from '@/Components/Automations/SetStateBlock.vue';
 import SleepBlock from '@/Components/Automations/SleepBlock.vue';
+import SwitchBlock from '@/Components/Automations/SwitchBlock.vue';
 import MdSwitch from '@/Components/MdSwitch.vue';
-import { GRID, block_defaults, block_id, can_wire } from '@/composables/use_automations';
+import { COMPARING, GRID, block_defaults, block_id, can_wire } from '@/composables/use_automations';
 import { link_to } from '@/composables/use_link';
 
 const props = defineProps({
@@ -48,11 +51,14 @@ provide(
 const node_types = {
     device: markRaw(DeviceBlock),
     condition: markRaw(ConditionBlock),
+    switch: markRaw(SwitchBlock),
     and: markRaw(LogicBlock),
     or: markRaw(LogicBlock),
+    not: markRaw(NotBlock),
     set_state: markRaw(SetStateBlock),
     every: markRaw(EveryBlock),
     sleep: markRaw(SleepBlock),
+    loop: markRaw(LoopBlock),
     group: markRaw(GroupBlock),
 };
 
@@ -63,8 +69,10 @@ const block_menus = [
         icon: 'sym_r_rule',
         blocks: [
             { type: 'condition', icon: 'sym_r_rule', label: 'Condition', caption: "Compares a device's state with a value" },
-            { type: 'and', icon: 'sym_r_join_inner', label: 'AND', caption: 'True while all wired into it is true' },
-            { type: 'or', icon: 'sym_r_join_full', label: 'OR', caption: 'True while any of it is true' },
+            { type: 'switch', icon: 'sym_r_alt_route', label: 'Switch', caption: 'Picks the first case the state matches, or Default' },
+            { type: 'and', icon: 'sym_r_join_inner', label: 'AND', caption: 'On while all wired into it is on' },
+            { type: 'or', icon: 'sym_r_join_full', label: 'OR', caption: 'On while any of it is on' },
+            { type: 'not', icon: 'sym_r_block', label: 'NOT', caption: 'On while what’s wired into it is off' },
         ],
     },
     {
@@ -73,6 +81,7 @@ const block_menus = [
         blocks: [
             { type: 'every', icon: 'sym_r_update', label: 'Every', caption: 'Fires every so many seconds, minutes or hours' },
             { type: 'sleep', icon: 'sym_r_hourglass_top', label: 'Sleep', caption: 'Waits a while, then fires on' },
+            { type: 'loop', icon: 'sym_r_repeat', label: 'Loop', caption: 'Repeats a job until a state holds' },
         ],
     },
 ];
@@ -96,7 +105,14 @@ const {
     onNodeDragStart,
     onNodeDrag,
     onNodeDragStop,
+    selectionKeyCode,
 } = useVueFlow();
+
+// Dragging on the empty board moves it. With Ctrl (⌘ on a Mac) held, it draws a
+// box that picks every block wholly inside it, and a click adds a block to the
+// picked ones, to move or remove them together. Set here rather than as the
+// board's prop, which Vue Flow declares only for true or false.
+selectionKeyCode.value = isMacOs() ? 'Meta' : 'Control';
 
 // The board as it's saved, as text, so two boards compare at a glance
 const serialize = ({ blocks, wires, view, name, is_enabled, snap }) =>
@@ -236,18 +252,24 @@ const status_text = computed(() => {
     }[status.value];
 });
 
-// A condition compares one state: a new state wired into it takes the old
-// one's place. What fires into it adds to the rest.
+// A Condition, a Switch or a Loop compares one state: a new state wired into
+// it takes the old one's place, and what else is wired into it stays. A NOT
+// takes the opposite of one thing: what's wired into it anew takes its place.
 const is_device = (id) => findNode(id)?.type === 'device';
 
-onConnect((connection) => {
-    if (findNode(connection.target)?.type === 'condition' && is_device(connection.source)) {
-        removeEdges(
-            getHandleConnections({ nodeId: connection.target, type: 'target', id: 'in' })
-                .filter(({ source }) => is_device(source))
-                .map(({ edgeId }) => edgeId),
-        );
+function replaced_by(connection) {
+    const target = findNode(connection.target)?.type;
+    const wired = getHandleConnections({ nodeId: connection.target, type: 'target', id: 'in' });
+
+    if (target === 'not') {
+        return wired;
     }
+
+    return COMPARING.includes(target) && is_device(connection.source) ? wired.filter(({ source }) => is_device(source)) : [];
+}
+
+onConnect((connection) => {
+    removeEdges(replaced_by(connection).map(({ edgeId }) => edgeId));
 
     addEdges({
         ...connection,
@@ -318,13 +340,6 @@ onBeforeUnmount(() => {
         $q.fullscreen.exit().catch(() => {});
     }
 });
-
-// With a mouse, dragging on the empty board draws a box that picks every block
-// it touches, to move or remove them together, and the right or middle button
-// moves the board. With a finger, dragging moves the board.
-const has_mouse = window.matchMedia('(pointer: fine)').matches;
-const select_on_drag = computed(() => props.editable && has_mouse);
-const add_key = isMacOs() ? '⌘' : 'Ctrl';
 
 // The home's devices, to add to the board
 const devices = computed(() => store.getters['devices/in_home'](props.automation.home_uuid));
@@ -428,6 +443,73 @@ function add_group() {
                 <q-btn v-if="status === 'failed'" flat dense no-caps color="primary" label="Try again" @click="save" />
             </div>
 
+            <div class="automation-toolbar__switch">
+                <span>{{ is_enabled ? 'On' : 'Off' }}</span>
+                <MdSwitch v-model="is_enabled" label="Automation on" :disabled="!editable" />
+            </div>
+        </div>
+
+        <!-- What can be added to the board, then the board's own buttons -->
+        <div class="automation-toolbar">
+            <template v-if="editable">
+                <q-btn unelevated rounded no-caps class="btn-tonal" icon="sym_r_add" label="Device">
+                    <q-menu anchor="bottom left" self="top left" class="automation-board__menu">
+                        <q-list>
+                            <template v-for="section in device_sections" :key="section.key">
+                                <q-item-label v-if="section.name" header class="automation-board__room">
+                                    {{ section.name }}
+                                </q-item-label>
+                                <q-item
+                                    v-for="device in section.devices"
+                                    :key="device.uuid"
+                                    v-close-popup
+                                    clickable
+                                    @click="add_block('device', { device: device.uuid })"
+                                >
+                                    <q-item-section avatar>
+                                        <q-icon :name="icon_of(device)" />
+                                    </q-item-section>
+                                    <q-item-section>{{ device.name }}</q-item-section>
+                                </q-item>
+                            </template>
+                            <q-item v-if="!devices.length">
+                                <q-item-section class="text-muted">This home has no devices yet.</q-item-section>
+                            </q-item>
+                        </q-list>
+                    </q-menu>
+                </q-btn>
+                <q-btn
+                    v-for="menu in block_menus"
+                    :key="menu.label"
+                    unelevated
+                    rounded
+                    no-caps
+                    class="btn-tonal"
+                    :icon="menu.icon"
+                    :label="menu.label"
+                >
+                    <q-menu anchor="bottom left" self="top left">
+                        <q-list>
+                            <q-item v-for="block in menu.blocks" :key="block.type" v-close-popup clickable @click="add_block(block.type)">
+                                <q-item-section avatar>
+                                    <q-icon :name="block.icon" />
+                                </q-item-section>
+                                <q-item-section>
+                                    <q-item-label>{{ block.label }}</q-item-label>
+                                    <q-item-label caption>{{ block.caption }}</q-item-label>
+                                </q-item-section>
+                            </q-item>
+                        </q-list>
+                    </q-menu>
+                </q-btn>
+                <q-btn unelevated rounded no-caps class="btn-tonal" icon="sym_r_bolt" label="Set State" @click="add_block('set_state')" />
+                <q-btn unelevated rounded no-caps class="btn-tonal" icon="sym_r_crop_free" label="Group" @click="add_group">
+                    <q-tooltip>Outline the picked blocks with a title and a description</q-tooltip>
+                </q-btn>
+            </template>
+
+            <q-space />
+
             <q-btn
                 flat
                 round
@@ -449,11 +531,6 @@ function add_group() {
             >
                 <q-tooltip>{{ full_screen ? 'Leave full screen' : 'Full screen' }}</q-tooltip>
             </q-btn>
-
-            <div class="automation-toolbar__switch">
-                <span>{{ is_enabled ? 'On' : 'Off' }}</span>
-                <MdSwitch v-model="is_enabled" label="Automation on" :disabled="!editable" />
-            </div>
         </div>
 
         <div ref="board_el" class="automation-board">
@@ -472,72 +549,9 @@ function add_group() {
                 :nodes-connectable="editable"
                 :elements-selectable="editable"
                 :delete-key-code="editable ? ['Backspace', 'Delete'] : null"
-                :selection-on-drag="select_on_drag"
-                :pan-on-drag="select_on_drag ? [1, 2] : true"
                 :zoom-on-double-click="false"
             >
                 <Background :gap="GRID" :size="1.6" />
-
-                <Panel v-if="editable" position="top-left" class="automation-board__add">
-                    <q-btn unelevated rounded no-caps class="btn-tonal" icon="sym_r_add" label="Device">
-                        <q-menu anchor="bottom left" self="top left" class="automation-board__menu">
-                            <q-list>
-                                <template v-for="section in device_sections" :key="section.key">
-                                    <q-item-label v-if="section.name" header class="automation-board__room">
-                                        {{ section.name }}
-                                    </q-item-label>
-                                    <q-item
-                                        v-for="device in section.devices"
-                                        :key="device.uuid"
-                                        v-close-popup
-                                        clickable
-                                        @click="add_block('device', { device: device.uuid })"
-                                    >
-                                        <q-item-section avatar>
-                                            <q-icon :name="icon_of(device)" />
-                                        </q-item-section>
-                                        <q-item-section>{{ device.name }}</q-item-section>
-                                    </q-item>
-                                </template>
-                                <q-item v-if="!devices.length">
-                                    <q-item-section class="text-muted">This home has no devices yet.</q-item-section>
-                                </q-item>
-                            </q-list>
-                        </q-menu>
-                    </q-btn>
-                    <q-btn
-                        v-for="menu in block_menus"
-                        :key="menu.label"
-                        unelevated
-                        rounded
-                        no-caps
-                        class="btn-tonal"
-                        :icon="menu.icon"
-                        :label="menu.label"
-                    >
-                        <q-menu anchor="bottom left" self="top left">
-                            <q-list>
-                                <q-item v-for="block in menu.blocks" :key="block.type" v-close-popup clickable @click="add_block(block.type)">
-                                    <q-item-section avatar>
-                                        <q-icon :name="block.icon" />
-                                    </q-item-section>
-                                    <q-item-section>
-                                        <q-item-label>{{ block.label }}</q-item-label>
-                                        <q-item-label caption>{{ block.caption }}</q-item-label>
-                                    </q-item-section>
-                                </q-item>
-                            </q-list>
-                        </q-menu>
-                    </q-btn>
-                    <q-btn unelevated rounded no-caps class="btn-tonal" icon="sym_r_bolt" label="Set State" @click="add_block('set_state')" />
-                    <q-btn unelevated rounded no-caps class="btn-tonal" icon="sym_r_crop_free" label="Group" @click="add_group">
-                        <q-tooltip>Outline the picked blocks with a title and a description</q-tooltip>
-                    </q-btn>
-                </Panel>
-
-                <Panel v-if="select_on_drag" position="bottom-left" class="automation-board__hint">
-                    Draw a box around blocks to pick them · {{ add_key }}+click adds one · right-drag moves the board
-                </Panel>
 
                 <Panel position="bottom-right" class="automation-board__zoom">
                     <q-btn flat round icon="sym_r_remove" aria-label="Zoom out" @click="zoomOut()" />
@@ -562,10 +576,13 @@ function add_group() {
 </template>
 
 <style scoped>
+/* Fills the page's card: the toolbars, then the board in all the room left */
 .automation-editor {
+    flex: 1;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 8px;
+    min-height: 0;
 }
 
 .automation-toolbar {
@@ -602,22 +619,14 @@ function add_group() {
     font-weight: 500;
 }
 
-/* The board fills the rest of the page's card */
+/* Vue Flow fills it whole (see below) */
 .automation-board {
     position: relative;
-    height: calc(100dvh - 232px);
-    min-height: 420px;
-    border-radius: 24px;
+    flex: 1;
+    min-height: 360px;
+    border-radius: 18px;
     background: var(--md-surface-container-low);
     overflow: hidden;
-}
-
-@media (max-width: 599.98px) {
-    .automation-board {
-        height: calc(100dvh - 300px);
-        min-height: 360px;
-        border-radius: 20px;
-    }
 }
 
 /* Full screen: over the app's header and navigation, clear of a phone's notch */
@@ -632,15 +641,7 @@ function add_group() {
 }
 
 .automation-editor--full .automation-board {
-    flex: 1;
-    height: auto;
     min-height: 0;
-}
-
-.automation-board__add {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
 }
 
 .automation-board__zoom {
@@ -650,15 +651,6 @@ function add_group() {
     border-radius: 24px;
     background: var(--md-surface);
     box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
-}
-
-.automation-board__hint {
-    padding: 6px 12px;
-    border-radius: 12px;
-    background: color-mix(in srgb, var(--md-surface) 85%, transparent);
-    color: var(--md-on-surface-variant);
-    font-size: 12px;
-    pointer-events: none;
 }
 
 .automation-board__empty {
@@ -680,6 +672,12 @@ function add_group() {
 </style>
 
 <style>
+/* The board's height comes from the page, which Vue Flow's 100% can't follow */
+.automation-board > .vue-flow {
+    position: absolute;
+    inset: 0;
+}
+
 /* Vue Flow's parts, in the app's colours, light and dark */
 .automation-board .vue-flow__background circle {
     fill: var(--md-outline-variant);

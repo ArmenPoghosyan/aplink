@@ -7,31 +7,44 @@ use Illuminate\Support\Collection;
 
 /**
  * One run of an automation's board: what a change of a device's state, an Every
- * block's tick or the end of a Sleep sets off. It passes along the wires from block
- * to block. In the end the states its Set State blocks set are pushed together, and
- * the Sleeps it reached start waiting.
+ * block's tick, the end of a Sleep or a Loop's next round sets off. In the end the
+ * states its Set State blocks set are pushed together, and the Sleeps and Loop
+ * rounds it reached start waiting.
  *
- * Condition, AND and OR blocks are true or false. A Condition is true while the
- * state wired into it compares so with its value, an AND while all that's wired into
- * it is true, an OR while any of it is. Wired from a block's Then output, the block
- * counts as it is; from its Else output, as the opposite.
+ * Deciding blocks: one of their outputs is on, for the states the devices have.
+ *  - A Condition compares a state with a value: Then is on while it holds, Else
+ *    while it doesn't. A Switch has a case for each value, the first that holds is
+ *    on, or else Default. The state is the one wired into the block, or else the
+ *    one the block before it compares, passed along. So "if warmer than 22, else
+ *    if colder than 16" is a Condition wired from another one's Else.
+ *  - Wired after a deciding block, a Condition, a Switch or a Loop counts only
+ *    while that block's output is on: none of its outputs is on otherwise.
+ *  - An AND's Then is on while all the outputs wired into it are, an OR's while any
+ *    is, and Else otherwise. A NOT's output is on while what's wired into it is
+ *    off: an output, or a device's on or off.
  *
- * The moment such a block turns true its Then output fires, and the moment it turns
- * false its Else output. One that another block fires into fires only when that one
- * does instead: Then if it's true at that moment, Else if not. Into a Condition,
- * anything but the device state it compares fires: so "else if", from one
- * Condition's Else into another. Into an AND or an OR, what isn't true or false
- * fires: an Every, a Set State or a Sleep. So "every hour, if the soil is dry, water it".
+ * The moment an output turns on, the blocks after it that do something run: a Set
+ * State sets its device's states and fires on, a Sleep waits and fires on. A Loop
+ * repeats: from the moment it counts and its state doesn't hold, its Do fires every
+ * so often, and once the state holds, its Done.
  *
- * An Every block fires every so many seconds, minutes or hours. A Set State block
- * sets its device's states and fires on. A Sleep block fires on after a while; fired
- * again while it waits, it starts over. So "switch the light off 5 minutes after the
- * last motion".
+ * Blocks that fire (an Every on the clock, a Sleep, a Set State, a Loop) make the
+ * deciding block they fire into check right then, and fire its output that's on.
+ * Such a block, and the Conditions, Switches and Loops after it, act only then. So
+ * "every hour, if the soil is dry, water it".
+ *
+ * A Sleep or a Loop started again while it waits starts over.
  */
 class AutomationRun
 {
-	//* The blocks that are true or false
-	const TRUTH_BLOCKS = ['condition', 'and', 'or'];
+	//* The blocks of which one output is on, for the states the devices have
+	const DECIDING = ['condition', 'switch', 'and', 'or', 'not'];
+
+	//* The blocks that compare a state: the one wired into them, or the one passed along
+	const COMPARING = ['condition', 'switch', 'loop'];
+
+	//* The blocks that fire on their own, or once they've done something
+	const FIRING = ['every', 'sleep', 'set_state', 'loop'];
 
 	//* The board's blocks, keyed by id
 	private Collection $blocks;
@@ -44,10 +57,13 @@ class AutomationRun
 	//* The states to set, keyed by the device's uuid
 	private array $states = [];
 
-	//* The Sleep blocks to start, keyed by id
-	private array $sleeps = [];
+	//* When the Sleeps and Loop rounds started fire on, keyed by the block's id
+	private array $timers = [];
 
-	//* The outputs fired, as "<block id>.<output>". Each fires once a run, so a loop on the board ends.
+	//* The Loops that are done, keyed by id
+	private array $done = [];
+
+	//* The outputs fired, as "<block id>.<output>". Each fires once a run, so a ring of blocks ends.
 	private array $fired = [];
 
 	public function __construct(private Automation $automation)
@@ -57,7 +73,7 @@ class AutomationRun
 	}
 
 	/**
-	 * Run for a change of the device's state: the blocks it turns true fire Then, those it turns false Else
+	 * Run for a change of a device's state: the outputs it turns on run the blocks after them
 	 *
 	 * @param Device $device
 	 * @param Collection<string, mixed> $before the device's states before the change
@@ -66,44 +82,79 @@ class AutomationRun
 	 */
 	public function after_change(Device $device, Collection $before, Collection $changed): void
 	{
-		$after	= $before->merge($changed);
-		$turned	= [];
+		$blocks = $this->blocks_reading($device, $changed->keys());
 
-		foreach ($this->truth_blocks_reading($device, $changed->keys()) as $block) {
-			[$was, $is] = $this->before_and_after($block, $device->uuid, $before, $after);
-
-			if ($was !== $is && !$this->is_fired_into($block)) {
-				$turned[$block['id']] = $is;
-			}
+		if (!$blocks) {
+			return;
 		}
 
-		//* The rest of the run sees the device as it is now
-		$this->values[$device->uuid] = $after;
+		$this->values[$device->uuid] = $before;
+		$was = $this->outputs_on($blocks);
 
-		foreach ($turned as $id => $is) {
-			$this->fire($id, $is ? 'out' : 'else');
+		//* The rest of the run sees the device as it is now
+		$this->values[$device->uuid] = $before->merge($changed);
+		$is = $this->outputs_on($blocks);
+
+		foreach ($blocks as $block) {
+			$id = $block['id'];
+
+			if ($block['type'] === 'loop') {
+				$this->loop_turned($block, $was[$id], $is[$id]);
+				continue;
+			}
+
+			foreach (array_diff($is[$id], $was[$id]) as $output) {
+				$this->run_after($id, $output);
+			}
 		}
 
 		$this->finish();
 	}
 
 	/**
-	 * Run from a block that fires on its own: an Every block's tick, or a Sleep's end
+	 * Run from a block whose timer went off: an Every block's tick, a Sleep's end, a Loop's next round
 	 *
 	 * @param string $block_id
 	 * @return void
 	 */
-	public function from(string $block_id): void
+	public function wake(string $block_id): void
 	{
-		$this->fire($block_id, 'out');
+		$block = $this->block($block_id);
+
+		if (($block['type'] ?? null) === 'loop') {
+			$this->loop_round($block);
+		} else {
+			$this->fire($block_id, 'out');
+		}
+
 		$this->finish();
+	}
+
+	/**
+	 * Run the blocks after an output that turned on that do something
+	 *
+	 * The deciding blocks and Loops after it turn on by themselves.
+	 *
+	 * @param string $id
+	 * @param string $output
+	 * @return void
+	 */
+	private function run_after(string $id, string $output): void
+	{
+		foreach ($this->wires_from($id, $output) as $wire) {
+			$next = $this->block($wire['target'] ?? null);
+
+			if ($this->is_type($next, ['set_state', 'sleep'])) {
+				$this->reach($next);
+			}
+		}
 	}
 
 	/**
 	 * Fire a block's output into the blocks wired to it
 	 *
 	 * @param string $id
-	 * @param string $output "out" (Then) or "else"
+	 * @param string $output
 	 * @return void
 	 */
 	private function fire(string $id, string $output): void
@@ -115,60 +166,129 @@ class AutomationRun
 		$this->fired["{$id}.{$output}"] = true;
 
 		foreach ($this->wires_from($id, $output) as $wire) {
-			$next = $this->blocks->get($wire['target'] ?? null);
-
-			switch ($next['type'] ?? null) {
-				case 'set_state':
-					$this->set_state($next);
-					break;
-
-				case 'sleep':
-					$this->sleeps[$next['id']] = $next;
-					break;
-
-				case 'condition':
-				case 'and':
-				case 'or':
-					if ($this->fires_into($wire, $next)) {
-						$this->fire($next['id'], $this->is_true($next) ? 'out' : 'else');
-					}
-					break;
-			}
+			$this->reach($this->block($wire['target'] ?? null));
 		}
 	}
 
 	/**
-	 * Take the states a Set State block sets, and fire on
+	 * Reach a block with what's fired into it: it does what it does, or checks right then
+	 *
+	 * @param array|null $block
+	 * @return void
+	 */
+	private function reach(?array $block): void
+	{
+		switch ($block['type'] ?? null) {
+			case 'set_state':
+				$this->set_state($block);
+				break;
+
+			case 'sleep':
+				$this->timers[$block['id']] = now()->addSeconds(Automation::seconds($block['data'] ?? []));
+				break;
+
+			case 'loop':
+				$this->loop_round($block);
+				break;
+
+			case 'condition':
+			case 'switch':
+			case 'and':
+			case 'or':
+			case 'not':
+				$output = $this->decision($block);
+
+				if ($output !== null) {
+					$this->fire($block['id'], $output);
+				}
+				break;
+		}
+	}
+
+	/**
+	 * Take the states a Set State block sets on its devices, and fire on
+	 *
+	 * Each device takes those it has (see Automation::set_states). A block saved before
+	 * it could take more devices has one device instead.
 	 *
 	 * @param array $block
 	 * @return void
 	 */
 	private function set_state(array $block): void
 	{
-		$uuid = $block['data']['device'] ?? null;
+		$uuids = $block['data']['devices'] ?? [$block['data']['device'] ?? null];
 
-		if ($uuid && !empty($block['data']['state'])) {
-			$this->states[$uuid] = [...$this->states[$uuid] ?? [], ...$block['data']['state']];
+		foreach (array_filter($uuids) as $uuid) {
+			if (!empty($block['data']['state'])) {
+				$this->states[$uuid] = [...$this->states[$uuid] ?? [], ...$block['data']['state']];
+			}
 		}
 
 		$this->fire($block['id'], 'out');
 	}
 
 	/**
-	 * Start the Sleeps the run reached, and set the states it took
+	 * A Loop's round: Done once its state holds, else Do, and another round in a while
+	 *
+	 * @param array $loop
+	 * @return void
+	 */
+	private function loop_round(array $loop): void
+	{
+		if ($this->holds($loop)) {
+			$this->done[$loop['id']] = true;
+			$this->fire($loop['id'], 'done');
+
+			return;
+		}
+
+		$this->fire($loop['id'], 'do');
+		$this->timers[$loop['id']] = now()->addSeconds(Automation::seconds($loop['data'] ?? []));
+	}
+
+	/**
+	 * Start a Loop the moment it has to repeat, and stop it the moment it no longer has to
+	 *
+	 * Stopped because its state holds, it fires Done.
+	 *
+	 * @param array $loop
+	 * @param array<int, string> $was ["repeat"] when it had to repeat before the change
+	 * @param array<int, string> $is
+	 * @return void
+	 */
+	private function loop_turned(array $loop, array $was, array $is): void
+	{
+		if ($is && !$was) {
+			$this->loop_round($loop);
+		}
+
+		//* Only a Loop that's repeating has a round to come
+		if ($was && !$is && $this->automation->timers()->where('block_id', $loop['id'])->delete() && $this->holds($loop)) {
+			$this->fire($loop['id'], 'done');
+		}
+	}
+
+	/**
+	 * Start the Sleeps and Loop rounds the run reached, and set the states it took
 	 *
 	 * @return void
 	 */
 	private function finish(): void
 	{
-		//* A Sleep fired again while it waits starts over
-		if ($this->sleeps) {
+		$done = array_keys(array_diff_key($this->done, $this->timers));
+
+		if ($done) {
+			$this->automation->timers()->whereIn('block_id', $done)->delete();
+		}
+
+		//* A Sleep or a Loop started again while it waits starts over
+		if ($this->timers) {
 			AutomationTimer::upsert(
-				array_map(fn(array $sleep) => [
+				collect($this->timers)->map(fn($due_at, $block_id) => [
 					'automation_id'	=> $this->automation->id,
-					'block_id'		=> $sleep['id'],
-					'due_at'		=> now()->addSeconds(Automation::seconds($sleep['data'] ?? [])),
-				], array_values($this->sleeps)),
+					'block_id'		=> $block_id,
+					'due_at'		=> $due_at,
+				])->values()->all(),
 				['automation_id', 'block_id'],
 				['due_at'],
 			);
@@ -180,79 +300,206 @@ class AutomationRun
 	}
 
 	/**
-	 * Check whether a Condition, an AND or an OR block is true
+	 * Get the outputs that are on, of each of the blocks: of a Loop, "repeat" while it has to
+	 *
+	 * @param array<int, array> $blocks
+	 * @return array<string, array<int, string>> keyed by the block's id
+	 */
+	private function outputs_on(array $blocks): array
+	{
+		$on = [];
+
+		foreach ($blocks as $block) {
+			$output = $block['type'] === 'loop'
+				? ($this->counts($block, [$block['id']]) && !$this->holds($block) ? 'repeat' : null)
+				: $this->output_on($block);
+
+			$on[$block['id']] = $output === null ? [] : [$output];
+		}
+
+		return $on;
+	}
+
+	/**
+	 * Get the output of a deciding block that's on
 	 *
 	 * @param array $block
-	 * @param array<int, string> $path the blocks this one is checked for: a loop of ANDs and ORs isn't true
-	 * @return bool
+	 * @param array<int, string> $path the blocks it's asked for: a ring of blocks deciding for each other has none on
+	 * @return string|null none while the block before it doesn't let it count
 	 */
-	private function is_true(array $block, array $path = []): bool
+	private function output_on(array $block, array $path = []): ?string
 	{
 		if (in_array($block['id'], $path, true)) {
-			return false;
+			return null;
 		}
 
 		$path[] = $block['id'];
 
-		if ($block['type'] === 'condition') {
-			$wire	= $this->wires_into($block['id'])->first(fn(array $wire) => !$this->fires_into($wire, $block));
-			$device	= $this->blocks->get($wire['source'] ?? null);
-
-			if (!$device) {
-				return false;
-			}
-
-			return self::compares($block['data'] ?? [], $this->value_of($device['data']['device'] ?? '', $wire['sourceHandle'] ?? ''));
+		if ($this->is_type($block, self::COMPARING) && !$this->counts($block, $path)) {
+			return null;
 		}
 
-		$inputs = $this->wires_into($block['id'])
-			->reject(fn(array $wire) => $this->fires_into($wire, $block))
-			->map(function (array $wire) use ($path) {
-				$is_true = $this->is_true($this->blocks->get($wire['source']), $path);
-
-				return ($wire['sourceHandle'] ?? null) === 'else' ? !$is_true : $is_true;
-			});
-
-		return $block['type'] === 'and'
-			? $inputs->every(fn(bool $is_true) => $is_true)
-			: $inputs->contains(fn(bool $is_true) => $is_true);
+		return $this->decision($block, $path);
 	}
 
 	/**
-	 * Check whether a block was true with the device's states before the change, and is with them after
+	 * Get the output a deciding block picks, whether it counts or not
 	 *
 	 * @param array $block
-	 * @param string $uuid the device's
-	 * @param Collection<string, mixed> $before
-	 * @param Collection<string, mixed> $after
-	 * @return array{0: bool, 1: bool}
+	 * @param array<int, string> $path
+	 * @return string|null
 	 */
-	private function before_and_after(array $block, string $uuid, Collection $before, Collection $after): array
+	private function decision(array $block, array $path = []): ?string
 	{
-		$this->values[$uuid] = $before;
-		$was = $this->is_true($block);
-
-		$this->values[$uuid] = $after;
-		$is = $this->is_true($block);
-
-		return [$was, $is];
+		return match ($block['type']) {
+			'condition'	=> $this->holds($block) ? 'out' : 'else',
+			'switch'	=> $this->matching_case($block),
+			'and'		=> $this->inputs_on($block, $path)->every(fn(bool $on) => $on) ? 'out' : 'else',
+			'or'		=> $this->inputs_on($block, $path)->contains(fn(bool $on) => $on) ? 'out' : 'else',
+			'not'		=> $this->inputs_on($block, $path)->contains(fn(bool $on) => $on) ? null : 'out',
+			default		=> null,
+		};
 	}
 
 	/**
-	 * Get the Condition blocks wired to the device's fields, then the AND and OR blocks
-	 * they're wired into, and so on: the blocks a change of those fields can turn
+	 * Check whether a Condition, a Switch or a Loop counts: wired after deciding
+	 * blocks, only while an output of theirs that it's wired to is on
+	 *
+	 * @param array $block
+	 * @param array<int, string> $path
+	 * @return bool
+	 */
+	private function counts(array $block, array $path): bool
+	{
+		$after = $this->wires_into($block['id'])->filter(fn(array $wire) => $this->is_type($this->block($wire['source'] ?? null), self::DECIDING));
+
+		return $after->isEmpty() || $after->contains(
+			fn(array $wire) => $this->output_on($this->block($wire['source']), $path) === ($wire['sourceHandle'] ?? null)
+		);
+	}
+
+	/**
+	 * Get whether each output or device's on or off wired into an AND, an OR or a NOT is on
+	 *
+	 * @param array $block
+	 * @param array<int, string> $path
+	 * @return Collection<int, bool>
+	 */
+	private function inputs_on(array $block, array $path): Collection
+	{
+		return $this->wires_into($block['id'])
+			->map(function (array $wire) use ($path) {
+				$source = $this->block($wire['source'] ?? null);
+				$output = $wire['sourceHandle'] ?? '';
+
+				return match (true) {
+					$this->is_type($source, self::DECIDING)		=> $this->output_on($source, $path) === $output,
+					$this->is_type($source, ['device'])			=> (bool) $this->value_of($source['data']['device'] ?? '', $output),
+					//* What fires into it makes it check, it isn't on or off
+					default										=> null,
+				};
+			})
+			->filter(fn(?bool $on) => $on !== null)
+			->values();
+	}
+
+	/**
+	 * Get the id of a Switch's first case that holds, or "default"
+	 *
+	 * @param array $switch
+	 * @return string
+	 */
+	private function matching_case(array $switch): string
+	{
+		$value = $this->state_of($switch);
+
+		foreach ($switch['data']['cases'] ?? [] as $case) {
+			if (self::compares($case, $value)) {
+				return $case['id'];
+			}
+		}
+
+		return 'default';
+	}
+
+	/**
+	 * Check whether the state a Condition or a Loop compares holds
+	 *
+	 * @param array $block
+	 * @return bool
+	 */
+	private function holds(array $block): bool
+	{
+		return self::compares($block['data'] ?? [], $this->state_of($block));
+	}
+
+	/**
+	 * Get the value of the state a Condition, a Switch or a Loop compares
+	 *
+	 * @param array $block
+	 * @return mixed null when there's none, or the device hasn't had it yet
+	 */
+	private function state_of(array $block): mixed
+	{
+		$state = $this->state_compared($block);
+
+		return $state ? $this->value_of(...$state) : null;
+	}
+
+	/**
+	 * Get the device state a Condition, a Switch or a Loop compares: the one wired
+	 * into it, or else the one the block before it compares, passed along
+	 *
+	 * @param array $block
+	 * @param array<int, string> $path
+	 * @return array{0: string, 1: string}|null the device's uuid and the state's field
+	 */
+	private function state_compared(array $block, array $path = []): ?array
+	{
+		if (in_array($block['id'], $path, true)) {
+			return null;
+		}
+
+		$path[] = $block['id'];
+		$inputs = $this->wires_into($block['id']);
+
+		foreach ($inputs as $wire) {
+			$source = $this->block($wire['source'] ?? null);
+
+			if ($this->is_type($source, ['device'])) {
+				return [$source['data']['device'] ?? '', $wire['sourceHandle'] ?? ''];
+			}
+		}
+
+		foreach ($inputs as $wire) {
+			$source = $this->block($wire['source'] ?? null);
+			$state	= $this->is_type($source, self::COMPARING) ? $this->state_compared($source, $path) : null;
+
+			if ($state) {
+				return $state;
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Get the deciding blocks and Loops that a change of the device's fields can turn:
+	 * those wired to them, those wired after those, and so on
+	 *
+	 * Those that act only when fired into are left out.
 	 *
 	 * @param Device $device
 	 * @param Collection<int, string> $fields
 	 * @return array<int, array> the blocks
 	 */
-	private function truth_blocks_reading(Device $device, Collection $fields): array
+	private function blocks_reading(Device $device, Collection $fields): array
 	{
 		$next = $this->wires
 			->filter(function (array $wire) use ($device, $fields) {
-				$source = $this->blocks->get($wire['source'] ?? null);
+				$source = $this->block($wire['source'] ?? null);
 
-				return ($source['type'] ?? null) === 'device'
+				return $this->is_type($source, ['device'])
 					&& ($source['data']['device'] ?? null) === $device->uuid
 					&& $fields->contains($wire['sourceHandle'] ?? null);
 			})
@@ -263,9 +510,9 @@ class AutomationRun
 
 		while ($next) {
 			$id		= array_shift($next);
-			$block	= $this->blocks->get($id);
+			$block	= $this->block($id);
 
-			if (isset($reached[$id]) || !in_array($block['type'] ?? null, self::TRUTH_BLOCKS, true)) {
+			if (isset($reached[$id]) || !$this->is_type($block, [...self::DECIDING, 'loop'])) {
 				continue;
 			}
 
@@ -276,37 +523,54 @@ class AutomationRun
 			}
 		}
 
-		return array_values($reached);
+		return array_values(array_filter($reached, fn(array $block) => !$this->acts_when_fired($block)));
 	}
 
 	/**
-	 * Check whether another block fires into a block, so it fires only when that one does
+	 * Check whether a block acts only when fired into: a block that fires is wired into
+	 * it, or it's a Condition, a Switch or a Loop wired after such a block
 	 *
 	 * @param array $block
+	 * @param array<int, string> $path
 	 * @return bool
 	 */
-	private function is_fired_into(array $block): bool
+	private function acts_when_fired(array $block, array $path = []): bool
 	{
-		return $this->wires_into($block['id'])->contains(fn(array $wire) => $this->fires_into($wire, $block));
+		if (in_array($block['id'], $path, true)) {
+			return false;
+		}
+
+		$path[] = $block['id'];
+
+		return $this->wires_into($block['id'])->contains(function (array $wire) use ($block, $path) {
+			$source = $this->block($wire['source'] ?? null);
+
+			return $this->is_type($source, self::FIRING)
+				|| ($this->is_type($block, self::COMPARING) && $this->is_type($source, self::DECIDING) && $this->acts_when_fired($source, $path));
+		});
 	}
 
 	/**
-	 * Check whether a wire fires into the block it goes to, rather than telling it what to check
+	 * Get a block of the board
 	 *
-	 * A Condition checks the device state wired into it, an AND or an OR the blocks wired
-	 * into it that are true or false. Anything else wired in fires into it.
+	 * @param string|null $id
+	 * @return array|null
+	 */
+	private function block(?string $id): ?array
+	{
+		return $this->blocks->get($id ?? '');
+	}
+
+	/**
+	 * Check whether a block is of one of the types
 	 *
-	 * @param array $wire
-	 * @param array $block the Condition, AND or OR block the wire goes to
+	 * @param array|null $block
+	 * @param array<int, string> $types
 	 * @return bool
 	 */
-	private function fires_into(array $wire, array $block): bool
+	private function is_type(?array $block, array $types): bool
 	{
-		$source = $this->blocks->get($wire['source'] ?? null)['type'] ?? null;
-
-		return $block['type'] === 'condition'
-			? $source !== 'device'
-			: !in_array($source, self::TRUTH_BLOCKS, true);
+		return in_array($block['type'] ?? null, $types, true);
 	}
 
 	/**
@@ -368,21 +632,21 @@ class AutomationRun
 	}
 
 	/**
-	 * Check whether a Condition block holds for the value
+	 * Check whether a comparison holds for the value
 	 *
-	 * @param array{operator?: string, value?: mixed} $condition
+	 * @param array{operator?: string, value?: mixed} $comparison a Condition's, a Loop's or a Switch case's
 	 * @param mixed $value null when the device hasn't had the state yet
 	 * @return bool
 	 */
-	private static function compares(array $condition, mixed $value): bool
+	private static function compares(array $comparison, mixed $value): bool
 	{
-		$expected = $condition['value'] ?? null;
+		$expected = $comparison['value'] ?? null;
 
 		if ($value === null || $expected === null) {
 			return false;
 		}
 
-		return match ($condition['operator'] ?? null) {
+		return match ($comparison['operator'] ?? null) {
 			'='		=> $value == $expected,
 			'!='	=> $value != $expected,
 			'>'		=> $value > $expected,

@@ -1,7 +1,9 @@
 <script setup>
-// Sets a device's states on an automation's board, each time a block fires
-// into it, then fires on. It picks the device itself, then which of its
-// states to set (on or off, brightness, colour, effect...) and to what.
+// Sets the same states on some of the home's devices, each time a block fires
+// into it, then fires on. Each device takes the states it has. There's a row
+// for each state any of them has (on or off, brightness, colour, effect...):
+// ticked, the state is set to the value at the row's end. The rows keep their
+// height, so ticking one doesn't make the block grow.
 import { computed, inject } from 'vue';
 import { Handle, Position, useVueFlow } from '@vue-flow/core';
 import { useStore } from 'vuex';
@@ -18,7 +20,7 @@ const props = defineProps({
         type: String,
         required: true,
     },
-    // { device: uuid, state: { on: true, brightness: 50 } }
+    // { devices: [uuid], state: { on: true, brightness: 50 } }
     data: {
         type: Object,
         required: true,
@@ -35,73 +37,129 @@ const editable = inject('editable');
 const home_uuid = inject('home_uuid');
 const { updateNodeData } = useVueFlow();
 
-// Only devices that can be commanded, not sensors
+const find_device = (uuid) => store.getters['devices/find'](uuid);
+const settable = (device) =>
+    device_controls(device, store.state.catalog.abilities).filter((ability) => ability.control.type !== 'reading');
+
+// Only devices that can be commanded, not sensors, each with its room
 const device_options = computed(() =>
     store.getters['devices/in_home'](home_uuid.value)
         .filter((device) => !device.is_passive)
-        .map((device) => ({ value: device.uuid, label: device.name })),
+        .map((device) => ({
+            value: device.uuid,
+            label: device.name,
+            room: store.getters['homes/find_room'](device.room_uuid)?.name ?? 'Not in a room',
+        })),
 );
 
-const device = computed(() => store.getters['devices/find'](props.data.device));
+// Saved before a block could take more devices, it has one device instead
+const picked = computed(() => props.data.devices ?? (props.data.device ? [props.data.device] : []));
+const devices = computed(() => picked.value.map(find_device).filter(Boolean));
+const missing = computed(() => picked.value.length - devices.value.length);
 
-// The states that can be set: not what a sensor measures
-const abilities = computed(() =>
-    device.value
-        ? device_controls(device.value, store.state.catalog.abilities).filter(
-              (ability) => ability.control.type !== 'reading',
-          )
-        : [],
-);
+const subtitle = computed(() => {
+    if (!devices.value.length) {
+        return 'Pick devices';
+    }
 
-const pick_device = (uuid) => updateNodeData(props.id, { device: uuid, state: {} });
+    return devices.value.length === 1 ? devices.value[0].name : `${devices.value.length} devices`;
+});
+
+// The states any of them has, each with the first device that has it, whose
+// settings its value is picked from
+const rows = computed(() => {
+    const rows = new Map();
+
+    for (const device of devices.value) {
+        for (const ability of settable(device)) {
+            if (!rows.has(ability.field)) {
+                rows.set(ability.field, { device, ability });
+            }
+        }
+    }
+
+    return [...rows.values()];
+});
+
+// Other devices keep only the states some of them still have
+function pick_devices(uuids) {
+    const fields = new Set(
+        uuids
+            .map(find_device)
+            .filter(Boolean)
+            .flatMap((device) => settable(device).map((ability) => ability.field)),
+    );
+    const state = Object.fromEntries(Object.entries(props.data.state).filter(([field]) => fields.has(field)));
+
+    updateNodeData(props.id, { devices: uuids, state }, { replace: true });
+}
 
 const is_set = (ability) => ability.field in props.data.state;
 
 const set_value = (ability, value) => updateNodeData(props.id, { state: { ...props.data.state, [ability.field]: value } });
 
-const toggle_state = (ability, included) => {
+const toggle_state = (device, ability, included) => {
     const { [ability.field]: removed, ...rest } = props.data.state;
 
     updateNodeData(props.id, {
-        state: included ? { ...rest, [ability.field]: starting_value(device.value, ability) } : rest,
+        state: included ? { ...rest, [ability.field]: starting_value(device, ability) } : rest,
     });
 };
 </script>
 
 <template>
-    <BlockCard :id="id" title="Set State" :subtitle="device?.name ?? 'Pick a device'" icon="sym_r_bolt" tone="blue" :selected="selected">
+    <BlockCard :id="id" title="Set State" :subtitle="subtitle" icon="sym_r_bolt" tone="blue" :selected="selected">
         <Handle id="in" type="target" :position="Position.Left" />
 
         <div class="set-state">
             <q-select
                 class="nodrag"
-                :model-value="data.device"
+                :model-value="picked"
                 :options="device_options"
+                :display-value="devices.map((device) => device.name).join(', ')"
                 :disable="!editable"
-                label="Device"
+                label="Devices"
+                multiple
                 outlined
                 dense
                 rounded
                 emit-value
                 map-options
                 options-dense
-                @update:model-value="pick_device"
-            />
+                @update:model-value="pick_devices"
+            >
+                <template #option="{ itemProps, opt, selected }">
+                    <q-item v-bind="itemProps">
+                        <q-item-section side>
+                            <q-checkbox dense :model-value="selected" tabindex="-1" />
+                        </q-item-section>
+                        <q-item-section>
+                            <q-item-label>{{ opt.label }}</q-item-label>
+                            <q-item-label caption>{{ opt.room }}</q-item-label>
+                        </q-item-section>
+                    </q-item>
+                </template>
+            </q-select>
 
-            <div v-if="data.device && !device" class="text-body2 text-muted">This device isn't in the home anymore.</div>
+            <div v-if="missing" class="text-body2 text-muted">
+                {{ missing === 1 ? 'A device' : `${missing} devices` }} left the home.
+            </div>
+        </div>
 
-            <div v-for="ability in abilities" :key="ability.field" class="set-state__row">
+        <div v-if="rows.length" class="set-state__rows">
+            <div v-for="{ device, ability } in rows" :key="ability.field" class="set-state__row">
                 <q-checkbox
                     class="nodrag"
                     dense
                     :model-value="is_set(ability)"
                     :label="ability.control.label"
                     :disable="!editable"
-                    @update:model-value="toggle_state(ability, $event)"
+                    @update:model-value="toggle_state(device, ability, $event)"
                 />
 
                 <ValueInput
                     v-if="is_set(ability)"
+                    compact
                     :device="device"
                     :ability="ability"
                     :model-value="data.state[ability.field]"
@@ -119,13 +177,20 @@ const toggle_state = (ability, included) => {
 .set-state {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 8px;
     padding: 4px 16px 8px;
 }
 
+.set-state__rows {
+    padding: 0 16px 4px;
+}
+
+/* All the same height, ticked or not */
 .set-state__row {
     display: flex;
-    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
     gap: 8px;
+    height: 48px;
 }
 </style>

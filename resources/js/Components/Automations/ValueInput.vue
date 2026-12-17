@@ -1,6 +1,7 @@
 <script setup>
 // A value of one of a device's states, picked the way the state is set: a
-// switch for on or off, a number, a colour, or one of a mode's settings
+// switch for on or off, a number, a colour, or one of a mode's settings.
+// Compact, it fits on a row after the state's name: no label, a narrow field.
 import { computed, ref } from 'vue';
 import MdSwitch from '@/Components/MdSwitch.vue';
 import { hex_to_int, int_to_hex, mode_options } from '@/composables/use_devices';
@@ -23,11 +24,16 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    compact: {
+        type: Boolean,
+        default: false,
+    },
 });
 
 const emit = defineEmits(['update:modelValue']);
 
 const type = computed(() => props.ability.control.type);
+const label = computed(() => props.ability.control.label);
 
 const set_number = (text) => emit('update:modelValue', text === '' || text === null ? null : Number(text));
 
@@ -49,10 +55,10 @@ const filter = (text, update) => update(() => (search.value = text));
             class="nodrag"
             :model-value="Boolean(modelValue)"
             :disabled="disabled"
-            :label="ability.control.label"
+            :label="label"
             @update:model-value="emit('update:modelValue', $event)"
         />
-        <span>{{ modelValue ? 'On' : 'Off' }}</span>
+        <span v-if="!compact">{{ modelValue ? 'On' : 'Off' }}</span>
     </div>
 
     <label v-else-if="type === 'color'" class="value-color nodrag">
@@ -60,18 +66,21 @@ const filter = (text, update) => update(() => (search.value = text));
             type="color"
             :value="int_to_hex(modelValue ?? 0xffffff)"
             :disabled="disabled"
+            :aria-label="label"
             @input="emit('update:modelValue', hex_to_int($event.target.value))"
         />
-        <span>{{ modelValue === null ? 'Pick a colour' : int_to_hex(modelValue).toUpperCase() }}</span>
+        <span v-if="!compact">{{ modelValue === null ? 'Pick a colour' : int_to_hex(modelValue).toUpperCase() }}</span>
     </label>
 
     <q-select
         v-else-if="type === 'mode'"
         class="nodrag"
+        :class="{ 'value-compact value-compact--wide': compact }"
         :model-value="modelValue"
         :options="options"
         :disable="disabled"
-        :label="ability.control.label"
+        :label="compact ? undefined : label"
+        :aria-label="label"
         outlined
         dense
         rounded
@@ -87,13 +96,15 @@ const filter = (text, update) => update(() => (search.value = text));
     <q-input
         v-else
         class="nodrag"
+        :class="{ 'value-compact': compact }"
         type="number"
         :model-value="modelValue"
         :min="ability.min"
         :max="ability.max"
         :suffix="ability.control.unit"
         :disable="disabled"
-        :label="ability.control.label"
+        :label="compact ? undefined : label"
+        :aria-label="label"
         outlined
         dense
         rounded
@@ -102,6 +113,15 @@ const filter = (text, update) => update(() => (search.value = text));
 </template>
 
 <style scoped>
+/* On a row after the state's name */
+.value-compact {
+    width: 96px;
+}
+
+.value-compact--wide {
+    width: 136px;
+}
+
 .value-switch,
 .value-color {
     display: flex;

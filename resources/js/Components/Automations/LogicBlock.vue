@@ -1,15 +1,15 @@
 <script setup>
-// An AND or an OR block on an automation's board. An AND is true while all
-// that's wired into it is true, an OR while any of it is; wired from a block's
-// Else, that block counts as its opposite. The moment it turns true its Then
-// fires, the moment it turns false its Else. With a block firing into it (an
-// Every, a Set State or a Sleep) it checks only when that one fires instead:
-// Then if it's true at that moment, Else if not.
+// An AND or an OR block on an automation's board. Into it go other blocks'
+// outputs (a Condition's Then or Else, a Switch's case, a NOT...), each on or
+// off. An AND's Then is on while all of them are, an OR's while any of them is;
+// otherwise its Else is. The moment one of them turns on, what's wired from it
+// runs. With a block firing into it (an Every, a Set State, a Sleep, a Loop) it
+// checks only when that one fires instead.
 import { computed } from 'vue';
 import { Handle, Position, useNodeConnections, useVueFlow } from '@vue-flow/core';
 import BlockCard from '@/Components/Automations/BlockCard.vue';
 import BlockOutput from '@/Components/Automations/BlockOutput.vue';
-import { TRUTH_BLOCKS } from '@/composables/use_automations';
+import { DECIDING, FIRING } from '@/composables/use_automations';
 
 defineOptions({ inheritAttrs: false });
 
@@ -35,15 +35,17 @@ const is_and = computed(() => props.type === 'and');
 
 const inputs = useNodeConnections({ handleType: 'target', handleId: 'in' });
 
-// The blocks wired in that are true or false, and whether others fire into it
-const truths = computed(() => inputs.value.filter((input) => TRUTH_BLOCKS.includes(findNode(input.source)?.type)));
-const checks_when_fired = computed(() => inputs.value.length > truths.value.length);
+const wired_from = (types) => inputs.value.filter((input) => types.includes(findNode(input.source)?.type));
+
+// The outputs wired in, each on or off, and whether a block fires into it
+const outputs = computed(() => wired_from(DECIDING));
+const checks_when_fired = computed(() => wired_from(FIRING).length > 0);
 
 const rule = computed(() => {
-    const count = truths.value.length;
+    const count = outputs.value.length;
 
     if (!count) {
-        return 'Wire conditions into it. From a Then output a condition counts as it is, from Else as the opposite.';
+        return "Wire outputs into it, like a Condition's Then or Else. Each counts while it's on.";
     }
 
     let which = 'the one wired in is';
@@ -52,7 +54,7 @@ const rule = computed(() => {
         which = is_and.value ? `all ${count} wired in are` : `any of the ${count} wired in is`;
     }
 
-    return checks_when_fired.value ? `Checks whether ${which} true each time a block fires into it.` : `True while ${which} true.`;
+    return checks_when_fired.value ? `Checks whether ${which} on each time a block fires into it.` : `Then while ${which} on.`;
 });
 </script>
 
@@ -60,7 +62,7 @@ const rule = computed(() => {
     <BlockCard
         :id="id"
         :title="is_and ? 'AND' : 'OR'"
-        :subtitle="is_and ? 'All are true' : 'Any is true'"
+        :subtitle="is_and ? 'All are on' : 'Any is on'"
         :icon="is_and ? 'sym_r_join_inner' : 'sym_r_join_full'"
         tone="violet"
         :selected="selected"

@@ -21,7 +21,7 @@ const home = computed(() => automation.value && store.getters['homes/find'](auto
 </script>
 
 <template>
-    <AuthenticatedLayout>
+    <AuthenticatedLayout fill>
         <Head :title="automation?.name ?? 'Automation'" />
 
         <AutomationBoard

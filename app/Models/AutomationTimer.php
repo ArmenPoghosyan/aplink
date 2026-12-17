@@ -6,9 +6,10 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * When an automation's Every block next fires, or when a Sleep block that's waiting
- * fires on. automations:timers sets them off once they're due: an Every block's
- * timer then waits for its next time, a Sleep's is done.
+ * When an automation's Every block next fires, when a Sleep block that's waiting
+ * fires on, or when a Loop has its next round. automations:timers sets them off once
+ * they're due: an Every block's timer then waits for its next time, the others are
+ * done (a Loop's round sets the next one).
  */
 class AutomationTimer extends Model
 {
@@ -49,7 +50,7 @@ class AutomationTimer extends Model
 	}
 
 	/**
-	 * Fire the block on, once: an Every block's timer moves on to its next time, a Sleep's is done
+	 * Wake the block, once: an Every block's timer moves on to its next time, the others are done
 	 *
 	 * Taking the timer is what lets it go off, so one that's taken already (by another
 	 * automations:timers, while a deploy restarts it) doesn't go off twice.
@@ -66,7 +67,7 @@ class AutomationTimer extends Model
 			: $timer->delete();
 
 		if ($taken && $block) {
-			$this->automation->fire($this->block_id);
+			$this->automation->wake($this->block_id);
 		}
 	}
 }

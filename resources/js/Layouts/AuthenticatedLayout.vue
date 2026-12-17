@@ -22,6 +22,11 @@ defineProps({
         type: String,
         default: '',
     },
+    // The page fills the card to its bottom, with only a thin margin, e.g. a board
+    fill: {
+        type: Boolean,
+        default: false,
+    },
 });
 
 const $q = useQuasar();
@@ -141,7 +146,7 @@ const prefetch = (item) => {
 
         <q-page-container>
             <q-page class="app-page">
-                <div class="app-content">
+                <div class="app-content" :class="{ 'app-content--fill': fill }">
                     <header v-if="title" class="app-content__header">
                         <h1 class="md-headline">{{ title }}</h1>
                         <div v-if="subtitle" class="text-body1 text-muted q-mt-xs">{{ subtitle }}</div>
@@ -235,6 +240,18 @@ const prefetch = (item) => {
     .app-content {
         padding: 32px 40px 48px;
         border-radius: 28px;
+    }
+}
+
+.app-content--fill {
+    display: flex;
+    flex-direction: column;
+    padding: 8px;
+}
+
+@media (min-width: 600px) {
+    .app-content--fill {
+        padding: 12px;
     }
 }
 

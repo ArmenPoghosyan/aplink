@@ -264,35 +264,162 @@ class AutomationTest extends TestCase
         $this->sensor->save_states(['temperature' => 26]);
     }
 
-    public function test_a_condition_fired_into_from_another_ones_else_checks_only_then(): void
+    public function test_a_condition_after_another_ones_else_compares_the_state_passed_along(): void
+    {
+        // Warmer than 22: the lamp on. Else, colder than 16: the lamp off.
+        $this->flat->automations()->create(['name' => 'Keep it mild', ...$this->board_of([
+            $this->block('thermometer', 'device', ['device' => $this->sensor->uuid]),
+            $this->block('hot', 'condition', ['operator' => '>', 'value' => 22]),
+            $this->block('cold', 'condition', ['operator' => '<', 'value' => 16]),
+            $this->block('lamp_on', 'set_state', ['device' => $this->lamp->uuid, 'state' => ['on_off' => true]]),
+            $this->block('lamp_off', 'set_state', ['device' => $this->lamp->uuid, 'state' => ['on_off' => false]]),
+        ], [
+            ['thermometer', 'temperature', 'hot'],
+            ['hot', 'out', 'lamp_on'],
+            ['hot', 'else', 'cold'],
+            ['cold', 'out', 'lamp_off'],
+        ])]);
+
+        MQTT::shouldReceive('publish')->times(3);
+
+        $this->sensor->save_states(['temperature' => 23]);
+        $this->assertTrue($this->lamp->fresh()->get_states()['on_off']);
+
+        // Neither: the lamp stays as it is
+        $this->sensor->save_states(['temperature' => 20]);
+        $this->assertTrue($this->lamp->fresh()->get_states()['on_off']);
+
+        $this->sensor->save_states(['temperature' => 15]);
+        $this->assertFalse($this->lamp->fresh()->get_states()['on_off']);
+
+        // Still cold
+        $this->sensor->save_states(['temperature' => 14]);
+
+        $this->sensor->save_states(['temperature' => 18]);
+        $this->sensor->save_states(['temperature' => 23]);
+        $this->assertTrue($this->lamp->fresh()->get_states()['on_off']);
+    }
+
+    public function test_a_not_is_on_while_what_is_wired_into_it_is_off(): void
     {
         $fan = $this->fan();
 
-        // Warm: the lamp on at 60%. Else, if the lamp is bright: the fan on.
-        $board = $this->warm_board();
-        $board['blocks'][] = $this->block('lamp', 'device', ['device' => $this->lamp->uuid]);
-        $board['blocks'][] = $this->block('bright', 'condition', ['operator' => '>', 'value' => 50]);
-        $board['blocks'][] = $this->block('fan_on', 'set_state', ['device' => $fan->uuid, 'state' => ['on_off' => true]]);
-        $board['wires'] = [...$board['wires'], ...$this->board_of([], [
-            ['lamp', 'brightness', 'bright'],
-            ['warm', 'else', 'bright'],
-            ['bright', 'out', 'fan_on'],
-        ])['wires']];
-        $this->flat->automations()->create(['name' => 'Warm, else bright', ...$board]);
+        // The lamp off: the fan on
+        $this->flat->automations()->create(['name' => 'Fan when dark', ...$this->board_of([
+            $this->block('lamp', 'device', ['device' => $this->lamp->uuid]),
+            $this->block('dark', 'not', []),
+            $this->block('fan_on', 'set_state', ['device' => $fan->uuid, 'state' => ['on_off' => true]]),
+        ], [
+            ['lamp', 'on_off', 'dark'],
+            ['dark', 'out', 'fan_on'],
+        ])]);
 
-        MQTT::shouldReceive('publish')->twice();
+        MQTT::shouldReceive('publish')->once();
 
-        // The lamp turns bright, but nothing has fired into the condition
-        $this->sensor->save_states(['temperature' => 26]);
-        $this->assertSame(60, $this->lamp->fresh()->get_states()['brightness']);
+        $this->lamp->save_states(['on_off' => true]);
         $this->assertSame([], $fan->fresh()->get_states()->all());
 
-        $this->sensor->save_states(['temperature' => 24]);
+        $this->lamp->save_states(['on_off' => false]);
         $this->assertTrue($fan->fresh()->get_states()['on_off']);
+    }
 
-        // Not checked again till warm turns false again
-        $this->lamp->save_states(['brightness' => 20]);
-        $this->lamp->save_states(['brightness' => 80]);
+    public function test_a_switch_turns_on_its_first_case_that_holds_or_default(): void
+    {
+        $this->flat->automations()->create(['name' => 'Lamp by warmth', ...$this->board_of([
+            $this->block('thermometer', 'device', ['device' => $this->sensor->uuid]),
+            $this->block('warmth', 'switch', ['cases' => [
+                ['id' => 'cold', 'operator' => '<', 'value' => 16],
+                ['id' => 'hot', 'operator' => '>', 'value' => 25],
+            ]]),
+            $this->block('bright', 'set_state', ['device' => $this->lamp->uuid, 'state' => ['brightness' => 100]]),
+            $this->block('dim', 'set_state', ['device' => $this->lamp->uuid, 'state' => ['brightness' => 10]]),
+            $this->block('mild', 'set_state', ['device' => $this->lamp->uuid, 'state' => ['brightness' => 50]]),
+        ], [
+            ['thermometer', 'temperature', 'warmth'],
+            ['warmth', 'cold', 'bright'],
+            ['warmth', 'hot', 'dim'],
+            ['warmth', 'default', 'mild'],
+        ])]);
+
+        MQTT::shouldReceive('publish')->times(3);
+
+        $this->sensor->save_states(['temperature' => 10]);
+        $this->assertSame(100, $this->lamp->fresh()->get_states()['brightness']);
+
+        $this->sensor->save_states(['temperature' => 20]);
+        $this->assertSame(50, $this->lamp->fresh()->get_states()['brightness']);
+
+        $this->sensor->save_states(['temperature' => 30]);
+        $this->assertSame(10, $this->lamp->fresh()->get_states()['brightness']);
+
+        // Still hot
+        $this->sensor->save_states(['temperature' => 31]);
+    }
+
+    public function test_a_loop_repeats_its_job_until_its_state_holds(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-17 10:00:00'));
+
+        // Till it's 20 or warmer, the lamp on every minute; then off
+        $automation = $this->flat->automations()->create(['name' => 'Warm up', ...$this->board_of([
+            $this->block('thermometer', 'device', ['device' => $this->sensor->uuid]),
+            $this->block('warm_up', 'loop', ['operator' => '>=', 'value' => 20, 'amount' => 1, 'unit' => 'minutes']),
+            $this->block('lamp_on', 'set_state', ['device' => $this->lamp->uuid, 'state' => ['on_off' => true]]),
+            $this->block('lamp_off', 'set_state', ['device' => $this->lamp->uuid, 'state' => ['on_off' => false]]),
+        ], [
+            ['thermometer', 'temperature', 'warm_up'],
+            ['warm_up', 'do', 'lamp_on'],
+            ['warm_up', 'done', 'lamp_off'],
+        ])]);
+
+        MQTT::shouldReceive('publish')->times(4);
+
+        $this->sensor->save_states(['temperature' => 22]);
+        $this->assertSame([], $this->lamp->fresh()->get_states()->all());
+
+        // Colder: the first round now, the next in a minute
+        $this->sensor->save_states(['temperature' => 15]);
+        $this->assertTrue($this->lamp->fresh()->get_states()['on_off']);
+
+        $this->travel(1)->minutes();
+        AutomationTimer::go_off_due();
+
+        $this->travel(1)->minutes();
+        AutomationTimer::go_off_due();
+        $this->assertSame(1, $automation->timers()->count());
+
+        // Warm enough: done, without waiting for the next round
+        $this->sensor->save_states(['temperature' => 21]);
+        $this->assertFalse($this->lamp->fresh()->get_states()['on_off']);
+        $this->assertSame(0, $automation->timers()->count());
+    }
+
+    public function test_a_set_state_sets_the_same_states_on_several_devices(): void
+    {
+        $fan = $this->fan();
+        $automation = $this->flat->automations()->create(['name' => 'All on']);
+
+        // The fan has no brightness: it takes only on
+        $board = $this->warm_board();
+        $board['blocks'][2]['data'] = ['devices' => [$this->lamp->uuid, $fan->uuid], 'state' => ['on_off' => true, 'brightness' => 60]];
+
+        $this->actingAs($this->ann)
+            ->patchJson(route('automations.update', $automation), $board)
+            ->assertOk()
+            ->assertJsonPath('automation.blocks.2.data.devices', [$this->lamp->uuid, $fan->uuid]);
+
+        MQTT::shouldReceive('publish')->once();
+
+        $this->sensor->save_states(['temperature' => 26]);
+        $this->assertSame(['brightness' => 60, 'on_off' => true], $this->lamp->fresh()->get_states()->sortKeys()->all());
+        $this->assertSame(['on_off' => true], $fan->fresh()->get_states()->all());
+
+        // A state none of them has
+        $board['blocks'][2]['data']['state'] = ['temperature' => 20];
+
+        $this->actingAs($this->ann)
+            ->patchJson(route('automations.update', $automation), $board)
+            ->assertJsonValidationErrors('blocks.2.data.state');
     }
 
     public function test_an_every_block_fires_on_the_clock_while_the_automation_is_on(): void

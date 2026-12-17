@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use App\Models\{Ability, Device};
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
 
 /**
@@ -32,14 +33,18 @@ class UpdateDeviceStateRequest extends FormRequest
 	/**
 	 * The rules for a state change of the device, found at $key in the request
 	 *
-	 * @param Device $device
+	 * Given several devices, the state can have the fields any of them has: each
+	 * device takes those it has.
+	 *
+	 * @param Device|Collection<int, Device> $devices
 	 * @param string $key e.g. "state"
 	 * @param bool $required false to accept no fields at all
 	 * @return array<string, array<mixed>>
 	 */
-	public static function state_rules(Device $device, string $key, bool $required = true): array
+	public static function state_rules(Device|Collection $devices, string $key, bool $required = true): array
 	{
-		$fields	= $device->abilities->mapWithKeys(fn(Ability $ability) => [
+		$devices	= $devices instanceof Device ? collect([$devices]) : $devices;
+		$fields		= $devices->flatMap(fn(Device $device) => $device->abilities)->mapWithKeys(fn(Ability $ability) => [
 			$ability->id => Ability::get_ability_field($ability->id),
 		]);
 
@@ -53,7 +58,9 @@ class UpdateDeviceStateRequest extends FormRequest
 
 			//* A mode takes only the settings the board supports (all of them until it has said)
 			if ($settings = config("modes.{$field}")) {
-				$rules["{$key}.{$field}"][] = Rule::in($device->modes[$field] ?? array_keys($settings));
+				$rules["{$key}.{$field}"][] = Rule::in(
+					$devices->flatMap(fn(Device $device) => $device->modes[$field] ?? array_keys($settings))->unique()->values()->all()
+				);
 			}
 		}
 

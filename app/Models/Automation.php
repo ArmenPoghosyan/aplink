@@ -19,11 +19,15 @@ use Illuminate\Support\Facades\Cache;
  *
  * Blocks: [{id, type: "device", position: {x, y}, data: {device: <uuid>}},
  *          {id, type: "condition", position, data: {operator: ">", value: 25}},
- *          {id, type: "and" or "or", position, data: {}},
- *          {id, type: "set_state", position, data: {device: <uuid>, state: {on: true}}},
+ *          {id, type: "switch", position, data: {cases: [{id, operator: "<", value: 16}, ...]}},
+ *          {id, type: "and", "or" or "not", position, data: {}},
+ *          {id, type: "set_state", position, data: {devices: [<uuid>, ...], state: {on: true}}},
  *          {id, type: "every" or "sleep", position, data: {amount: 5, unit: "minutes"}},
+ *          {id, type: "loop", position, data: {operator: ">=", value: 20, amount: 1, unit: "minutes"}},
  *          {id, type: "group", position, data: {title, description, width, height}}]
- * Wires: [{id, source: <block id>, sourceHandle: <state field>, "out" (then) or "else", target: <block id>, targetHandle: "in"}]
+ * Wires: [{id, source: <block id>, sourceHandle: <output>, target: <block id>, targetHandle: "in"}]
+ *        The output is a Device block's state field, "out" (Then) or "else", a Switch
+ *        case's id or "default", or a Loop's "do" or "done".
  */
 class Automation extends Model
 {
@@ -149,14 +153,14 @@ class Automation extends Model
 	}
 
 	/**
-	 * Run the automation from a block that fires on its own: an Every block's tick, or a Sleep's end
+	 * Run the automation from a block whose timer went off: an Every block's tick, a Sleep's end, a Loop's next round
 	 *
 	 * @param string $block_id
 	 * @return void
 	 */
-	public function fire(string $block_id): void
+	public function wake(string $block_id): void
 	{
-		(new AutomationRun($this))->from($block_id);
+		(new AutomationRun($this))->wake($block_id);
 	}
 
 	/**
@@ -200,8 +204,8 @@ class Automation extends Model
 	 * Keep the timers in step with the board
 	 *
 	 * While the automation is on, each Every block has a timer for its next time.
-	 * A Sleep that's waiting keeps waiting, unless its block was removed. Switched
-	 * off, it has none.
+	 * A Sleep that's waiting and a Loop that's repeating go on, unless their block
+	 * was removed. Switched off, it has none.
 	 *
 	 * @return void
 	 */
@@ -210,7 +214,7 @@ class Automation extends Model
 		$blocks	= collect($this->is_enabled ? $this->blocks : []);
 		$every	= $blocks->where('type', 'every');
 
-		$this->timers()->whereNotIn('block_id', $blocks->whereIn('type', ['every', 'sleep'])->pluck('id'))->delete();
+		$this->timers()->whereNotIn('block_id', $blocks->whereIn('type', ['every', 'sleep', 'loop'])->pluck('id'))->delete();
 
 		if ($every->isNotEmpty()) {
 			AutomationTimer::upsert(
@@ -226,7 +230,7 @@ class Automation extends Model
 	}
 
 	/**
-	 * Get how long an Every or a Sleep block counts
+	 * Get how long an Every, a Sleep or a Loop block counts: its time, its wait, the time between its rounds
 	 *
 	 * @param array{amount?: int, unit?: string} $data
 	 * @return int in seconds
