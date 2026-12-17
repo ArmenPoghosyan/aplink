@@ -57,6 +57,20 @@ class Ability extends Model
 	}
 
 	/**
+	 * Get a number within the ability's bounds, e.g. a brightness from 0 to 100
+	 *
+	 * @param string $field
+	 * @param int|float $value
+	 * @return int|float
+	 */
+	public static function within_bounds(string $field, int|float $value): int|float
+	{
+		$config = config('device.abilities.' . self::get_ability_id($field), []);
+
+		return min(max($value, $config['min'] ?? $value), $config['max'] ?? $value);
+	}
+
+	/**
 	 * Get the ability value in the correct type representation
 	 *
 	 * @param string|int $field

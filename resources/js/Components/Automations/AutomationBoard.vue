@@ -12,6 +12,7 @@ import { Background } from '@vue-flow/background';
 import { useQuasar } from 'quasar';
 import { useStore } from 'vuex';
 import '@vue-flow/core/dist/style.css';
+import AdjustBlock from '@/Components/Automations/AdjustBlock.vue';
 import BoardWire from '@/Components/Automations/BoardWire.vue';
 import ConditionBlock from '@/Components/Automations/ConditionBlock.vue';
 import DeviceBlock from '@/Components/Automations/DeviceBlock.vue';
@@ -56,6 +57,7 @@ const node_types = {
     or: markRaw(LogicBlock),
     not: markRaw(NotBlock),
     set_state: markRaw(SetStateBlock),
+    adjust: markRaw(AdjustBlock),
     every: markRaw(EveryBlock),
     sleep: markRaw(SleepBlock),
     loop: markRaw(LoopBlock),
@@ -503,6 +505,9 @@ function add_group() {
                     </q-menu>
                 </q-btn>
                 <q-btn unelevated rounded no-caps class="btn-tonal" icon="sym_r_bolt" label="Set State" @click="add_block('set_state')" />
+                <q-btn unelevated rounded no-caps class="btn-tonal" icon="sym_r_exposure" label="Adjust" @click="add_block('adjust')">
+                    <q-tooltip>Raise or lower a number, like a brightness, by an amount</q-tooltip>
+                </q-btn>
                 <q-btn unelevated rounded no-caps class="btn-tonal" icon="sym_r_crop_free" label="Group" @click="add_group">
                     <q-tooltip>Outline the picked blocks with a title and a description</q-tooltip>
                 </q-btn>

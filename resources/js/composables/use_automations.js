@@ -36,7 +36,10 @@ export const COMPARING = ['condition', 'switch', 'loop'];
 
 // The blocks that fire on their own, or once they've done something. What they
 // fire into checks right then.
-export const FIRING = ['every', 'sleep', 'set_state', 'loop'];
+export const FIRING = ['every', 'sleep', 'set_state', 'adjust', 'loop'];
+
+// The blocks that do something each time an output wired into them turns on, or a block fires into them
+const DOING = ['set_state', 'adjust', 'sleep'];
 
 // How long an Every or a Sleep block counts, e.g. "5 minutes", "1 hour"
 export const duration_text = ({ amount, unit }) => `${amount} ${amount === 1 ? unit.slice(0, -1) : unit}`;
@@ -44,6 +47,9 @@ export const duration_text = ({ amount, unit }) => `${amount} ${amount === 1 ? u
 export const is_number = (ability) => ['slider', 'reading'].includes(ability?.control.type);
 
 export const operators_for = (ability) => (is_number(ability) ? OPERATORS : OPERATORS.slice(0, 2));
+
+// A number that's set, not only read, which an Adjust block raises or lowers: a brightness
+export const is_adjustable = (ability) => ability.control.type === 'slider';
 
 // The kind of value a state holds, as a Device block names it
 export function value_type(ability) {
@@ -107,6 +113,8 @@ export const block_defaults = {
     or: () => ({}),
     not: () => ({}),
     set_state: () => ({ devices: [], state: {} }),
+    // By how much each state changes, e.g. { brightness: -10 }
+    adjust: () => ({ devices: [], by: {} }),
     every: () => ({ amount: 5, unit: 'minutes' }),
     sleep: () => ({ amount: 30, unit: 'seconds' }),
     loop: () => ({ operator: '=', value: null, amount: 1, unit: 'minutes' }),
@@ -123,8 +131,8 @@ export const new_case = () => ({ id: block_id('case'), operator: '=', value: nul
 // What can be wired into what, never back into the same block:
 // - a device's state into a block that compares it, or into a NOT (its on or off)
 // - a deciding block's output on into another, into a Loop (which counts only
-//   while it's on), a Set State or a Sleep
-// - what fires into the blocks that check right then, a Set State or a Sleep
+//   while it's on), a Set State, an Adjust or a Sleep
+// - what fires into the blocks that check right then, a Set State, an Adjust or a Sleep
 export function can_wire(connection, { sourceNode, targetNode }) {
     const target = targetNode.type;
 
@@ -137,10 +145,10 @@ export function can_wire(connection, { sourceNode, targetNode }) {
     }
 
     if (DECIDING.includes(sourceNode.type)) {
-        return [...COMPARING, 'and', 'or', 'not', 'set_state', 'sleep'].includes(target);
+        return [...COMPARING, 'and', 'or', 'not', ...DOING].includes(target);
     }
 
-    return FIRING.includes(sourceNode.type) && [...COMPARING, 'and', 'or', 'set_state', 'sleep'].includes(target);
+    return FIRING.includes(sourceNode.type) && [...COMPARING, 'and', 'or', ...DOING].includes(target);
 }
 
 // The device state a Condition, a Switch or a Loop compares: the one wired into

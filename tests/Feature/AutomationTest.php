@@ -394,6 +394,55 @@ class AutomationTest extends TestCase
         $this->assertSame(0, $automation->timers()->count());
     }
 
+    public function test_a_loop_into_an_adjust_dims_the_lamp_step_by_step_until_it_is_dark(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-17 10:00:00'));
+        $automation = $this->flat->automations()->create(['name' => 'Fade out']);
+
+        // Till the brightness is 0, 10 lower every 5 seconds; then off
+        $board = $this->board_of([
+            $this->block('light', 'device', ['device' => $this->lamp->uuid]),
+            $this->block('fade', 'loop', ['operator' => '=', 'value' => 0, 'amount' => 5, 'unit' => 'seconds']),
+            $this->block('dimmer', 'adjust', ['devices' => [$this->lamp->uuid], 'by' => ['brightness' => -10]]),
+            $this->block('lamp_off', 'set_state', ['device' => $this->lamp->uuid, 'state' => ['on_off' => false]]),
+        ], [
+            ['light', 'brightness', 'fade'],
+            ['fade', 'do', 'dimmer'],
+            ['fade', 'done', 'lamp_off'],
+        ]);
+
+        $this->actingAs($this->ann)
+            ->patchJson(route('automations.update', $automation), $board)
+            ->assertOk()
+            ->assertJsonPath('automation.blocks.2.data.by', ['brightness' => -10]);
+
+        MQTT::shouldReceive('publish')->times(4);
+
+        // Dark, then brightened: the first round now, 25 → 15
+        $this->lamp->save_states(['brightness' => 0]);
+        $this->lamp->save_states(['brightness' => 25]);
+        $this->assertSame(15, $this->lamp->fresh()->get_states()['brightness']);
+
+        $this->travel(5)->seconds();
+        AutomationTimer::go_off_due();
+        $this->assertSame(5, $this->lamp->fresh()->get_states()['brightness']);
+
+        // No lower than 0, and there it's done
+        $this->travel(5)->seconds();
+        AutomationTimer::go_off_due();
+        $this->assertSame(['brightness' => 0, 'on_off' => false], $this->lamp->fresh()->get_states()->sortKeys()->all());
+        $this->assertSame(0, $automation->fresh()->timers()->count());
+
+        // Only a number the devices have changes, by some but at most from one end to the other
+        foreach ([['on_off' => 1], ['temperature' => -1], ['brightness' => 0], ['brightness' => -101]] as $by) {
+            $board['blocks'][2]['data']['by'] = $by;
+
+            $this->actingAs($this->ann)
+                ->patchJson(route('automations.update', $automation), $board)
+                ->assertJsonValidationErrors('blocks.2.data.by' . (isset($by['brightness']) ? '.brightness' : ''));
+        }
+    }
+
     public function test_a_set_state_sets_the_same_states_on_several_devices(): void
     {
         $fan = $this->fan();

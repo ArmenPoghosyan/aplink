@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\{Automation, AutomationTimer, Device};
+use App\Models\{Ability, Automation, AutomationTimer, Device};
 use Illuminate\Support\Collection;
 
 /**
@@ -24,11 +24,13 @@ use Illuminate\Support\Collection;
  *    off: an output, or a device's on or off.
  *
  * The moment an output turns on, the blocks after it that do something run: a Set
- * State sets its device's states and fires on, a Sleep waits and fires on. A Loop
- * repeats: from the moment it counts and its state doesn't hold, its Do fires every
- * so often, and once the state holds, its Done.
+ * State sets its devices' states and fires on, an Adjust raises or lowers them by
+ * an amount and fires on, a Sleep waits and fires on. A Loop repeats: from the
+ * moment it counts and its state doesn't hold, its Do fires every so often, and
+ * once the state holds, its Done. So "every 5 seconds, lower the brightness by 10,
+ * until it's 0" is a Loop whose Do is wired into an Adjust.
  *
- * Blocks that fire (an Every on the clock, a Sleep, a Set State, a Loop) make the
+ * Blocks that fire (an Every on the clock, a Sleep, a Set State, an Adjust, a Loop) make the
  * deciding block they fire into check right then, and fire its output that's on.
  * Such a block, and the Conditions, Switches and Loops after it, act only then. So
  * "every hour, if the soil is dry, water it".
@@ -44,7 +46,10 @@ class AutomationRun
 	const COMPARING = ['condition', 'switch', 'loop'];
 
 	//* The blocks that fire on their own, or once they've done something
-	const FIRING = ['every', 'sleep', 'set_state', 'loop'];
+	const FIRING = ['every', 'sleep', 'set_state', 'adjust', 'loop'];
+
+	//* The blocks that do something the moment an output wired into them turns on
+	const DOING = ['set_state', 'adjust', 'sleep'];
 
 	//* The board's blocks, keyed by id
 	private Collection $blocks;
@@ -144,7 +149,7 @@ class AutomationRun
 		foreach ($this->wires_from($id, $output) as $wire) {
 			$next = $this->block($wire['target'] ?? null);
 
-			if ($this->is_type($next, ['set_state', 'sleep'])) {
+			if ($this->is_type($next, self::DOING)) {
 				$this->reach($next);
 			}
 		}
@@ -181,6 +186,10 @@ class AutomationRun
 		switch ($block['type'] ?? null) {
 			case 'set_state':
 				$this->set_state($block);
+				break;
+
+			case 'adjust':
+				$this->adjust($block);
 				break;
 
 			case 'sleep':
@@ -221,6 +230,31 @@ class AutomationRun
 		foreach (array_filter($uuids) as $uuid) {
 			if (!empty($block['data']['state'])) {
 				$this->states[$uuid] = [...$this->states[$uuid] ?? [], ...$block['data']['state']];
+			}
+		}
+
+		$this->fire($block['id'], 'out');
+	}
+
+	/**
+	 * Raise or lower the states an Adjust block changes on its devices, and fire on
+	 *
+	 * Each value changes from what the device has, or from what this run sets it to
+	 * already, and stays within the state's bounds: a brightness lowered by 10 from 5
+	 * is 0. A device that hasn't had the state yet is left as it is.
+	 *
+	 * @param array $block
+	 * @return void
+	 */
+	private function adjust(array $block): void
+	{
+		foreach ($block['data']['devices'] ?? [] as $uuid) {
+			foreach ($block['data']['by'] ?? [] as $field => $by) {
+				$value = $this->states[$uuid][$field] ?? $this->value_of($uuid, $field);
+
+				if (is_numeric($value) && is_numeric($by)) {
+					$this->states[$uuid][$field] = Ability::within_bounds($field, $value + $by);
+				}
 			}
 		}
 
