@@ -33,7 +33,7 @@ class DeviceController extends Controller
 	public function update(UpdateDeviceRequest $request, Device $device): JsonResponse
 	{
 		$device->update($request->changes());
-		$device->load('abilities', 'states', 'room', 'board.home', 'board.channel');
+		$device->load('abilities', 'states', 'room', 'tile_group', 'board.home', 'board.channel');
 
 		broadcast(new DataChanged($device->board->broadcast_channel()))->toOthers();
 
@@ -51,7 +51,7 @@ class DeviceController extends Controller
 	 */
 	public function state(UpdateDeviceStateRequest $request, Device $device): JsonResponse
 	{
-		$device->load('abilities', 'states', 'room', 'board.home', 'board.channel');
+		$device->load('abilities', 'states', 'room', 'tile_group', 'board.home', 'board.channel');
 
 		//* No channel until the board has announced itself with /iam
 		if (!$device->board->channel) {

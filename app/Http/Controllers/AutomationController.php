@@ -136,6 +136,29 @@ class AutomationController extends Controller
 
 		$automation->run_now($request->user());
 
+		return success([
+			//* A scene's Sleeps and Loops that are at work: its Stop shows while there are some
+			'timers'	=> $automation->load('timers')->due_times(),
+		]);
+	}
+
+	/**
+	 * Stop a scene that's still at work, and put back the states it changed
+	 *
+	 * @param Request $request
+	 * @param Automation $automation
+	 * @return JsonResponse
+	 */
+	public function stop(Request $request, Automation $automation): JsonResponse
+	{
+		Gate::authorize('run', $automation);
+
+		if (!$automation->is_scene || !$automation->is_at_work()) {
+			return fail(['message' => "{$automation->name} isn't at work, so there's nothing to stop."], 409);
+		}
+
+		$automation->stop($request->user());
+
 		return success();
 	}
 }

@@ -130,6 +130,7 @@ class SaveAutomationRequest extends FormRequest
 	 * Get the validated changes, with the blocks in the order they came in and the room by its id
 	 *
 	 * Validation puts the Set State and Adjust blocks, which have rules of their own, first.
+	 * A scene moved to another room leaves its dashboard group, which stays in the old one.
 	 *
 	 * @return array<string, mixed>
 	 */
@@ -144,6 +145,10 @@ class SaveAutomationRequest extends FormRequest
 
 		if (array_key_exists('room_uuid', $changes)) {
 			$changes['room_id'] = $changes['room_uuid'] ? Room::where('uuid', $changes['room_uuid'])->value('id') : null;
+
+			if ($changes['room_id'] != $this->automation()?->room_id) {
+				$changes['tile_group_id'] = null;
+			}
 
 			unset($changes['room_uuid']);
 		}

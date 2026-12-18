@@ -76,6 +76,16 @@ class Home extends Model
 		return $this->hasMany(Room::class);
 	}
 
+	/**
+	 * Get its dashboard groups of devices and scenes
+	 *
+	 * @return HasMany
+	 */
+	public function groups()
+	{
+		return $this->hasMany(TileGroup::class);
+	}
+
 	/** @return HasMany */
 	public function boards()
 	{

@@ -142,13 +142,37 @@ export default {
             state.devices.sort(by_position);
         },
 
-        // The given devices move into the room, the home's others leave it
+        // The given devices move into the room, the home's others leave it. Those
+        // that move leave their dashboard group, which stays where it is.
         place_in_room(state, { home_uuid, room_uuid, uuids }) {
             for (const device of state.devices) {
+                const moves_in = uuids.includes(device.uuid) && device.room_uuid !== room_uuid;
+                const moves_out = !uuids.includes(device.uuid) && device.home_uuid === home_uuid && device.room_uuid === room_uuid;
+
+                if (moves_in || moves_out) {
+                    device.room_uuid = moves_in ? room_uuid : null;
+                    device.group_uuid = null;
+                }
+            }
+        },
+
+        // The given devices are in the group and its room, the others leave it
+        place_in_group(state, { group_uuid, room_uuid, uuids }) {
+            for (const device of state.devices) {
                 if (uuids.includes(device.uuid)) {
+                    device.group_uuid = group_uuid;
                     device.room_uuid = room_uuid;
-                } else if (device.home_uuid === home_uuid && device.room_uuid === room_uuid) {
-                    device.room_uuid = null;
+                } else if (device.group_uuid === group_uuid) {
+                    device.group_uuid = null;
+                }
+            }
+        },
+
+        // Its group was deleted: it stays in its room, among the others
+        leave_group(state, group_uuid) {
+            for (const device of state.devices) {
+                if (device.group_uuid === group_uuid) {
+                    device.group_uuid = null;
                 }
             }
         },

@@ -9,6 +9,7 @@ use App\Http\Controllers\HomeController;
 use App\Http\Controllers\InitController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\RoomController;
+use App\Http\Controllers\TileGroupController;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -31,6 +32,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
 		Route::resource('homes', HomeController::class)->only(['show', 'edit', 'update']);
 		Route::resource('homes.rooms', RoomController::class)->only(['store', 'update', 'destroy'])->scoped();
+		Route::resource('homes.groups', TileGroupController::class)->only(['store', 'update', 'destroy'])->scoped();
 		Route::patch('/homes/{home}/order', [HomeController::class, 'order'])->name('homes.order');
 
 		//* Before /devices/{device:uuid}, which would take "state" for a uuid
@@ -50,6 +52,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
 		Route::delete('/automations/{automation:uuid}', [AutomationController::class, 'destroy'])->name('automations.destroy');
 		Route::get('/automations/{automation:uuid}/runs', [AutomationController::class, 'runs'])->name('automations.runs');
 		Route::post('/automations/{automation:uuid}/run', [AutomationController::class, 'run'])->name('automations.run');
+		Route::post('/automations/{automation:uuid}/stop', [AutomationController::class, 'stop'])->name('automations.stop');
 
 		Route::get('/boards', [BoardController::class, 'index'])->name('boards.index');
 		Route::post('/boards/{board:uuid}/ping', [BoardController::class, 'ping'])->name('boards.ping');

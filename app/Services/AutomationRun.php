@@ -47,6 +47,11 @@ use Illuminate\Support\{Carbon, Collection};
  * Switches and Loops after it, act only then. So "every hour, if the soil is dry,
  * water it".
  *
+ * One block acts after the other: what comes after a Set State or an Adjust sees the
+ * states they set, though they're sent to the devices only once the run is over. So a
+ * scene that switches the lights on at full brightness and then dims them in a Loop
+ * "until the brightness is 0" starts dimming from full, not from off.
+ *
  * Run by hand, besides its Start blocks firing, the outputs that are on as the
  * devices are now run the blocks after them, as if they had just turned on. A scene
  * has no Start blocks: when it's set, its Set State, Adjust, Scene, Sleep and Loop
@@ -199,6 +204,11 @@ class AutomationRun
 			? ['cause' => AutomationLog::CAUSE_RUN_NOW, 'user_id' => $user->id]
 			: ['cause' => AutomationLog::CAUSE_SCENE_BLOCK];
 
+		//* Set again while at work, it keeps the states from before it was first set
+		if ($this->automation->is_scene && !$this->automation->is_at_work()) {
+			$this->automation->update(['saved_states' => $this->states_it_changes() ?: null]);
+		}
+
 		foreach ($this->blocks->where('type', 'start') as $start) {
 			$this->fire($start['id'], 'out');
 		}
@@ -220,6 +230,33 @@ class AutomationRun
 		$this->turn($blocks, array_map(fn() => [], $is), $is);
 
 		$this->finish();
+	}
+
+	/**
+	 * Get the states the Set State and Adjust blocks change, as the devices have them now
+	 *
+	 * @return array<string, array<string, mixed>> each device's, keyed by its uuid
+	 */
+	private function states_it_changes(): array
+	{
+		$states = [];
+
+		foreach ($this->blocks->whereIn('type', ['set_state', 'adjust']) as $block) {
+			$data	= $block['data'] ?? [];
+			$fields	= [...array_keys($data['state'] ?? []), ...array_keys($data['by'] ?? []), ...$data['toggle'] ?? []];
+
+			foreach (array_filter($data['devices'] ?? [$data['device'] ?? null]) as $uuid) {
+				foreach ($fields as $field) {
+					$value = $this->value_of($uuid, $field);
+
+					if ($value !== null) {
+						$states[$uuid][$field] = $value;
+					}
+				}
+			}
+		}
+
+		return $states;
 	}
 
 	/**
@@ -415,7 +452,7 @@ class AutomationRun
 	{
 		foreach ($block['data']['devices'] ?? [] as $uuid) {
 			foreach ($block['data']['by'] ?? [] as $field => $by) {
-				$value = $this->states[$uuid][$field] ?? $this->value_of($uuid, $field);
+				$value = $this->value_of($uuid, $field);
 
 				if (is_numeric($value) && is_numeric($by)) {
 					$this->states[$uuid][$field] = Ability::within_bounds($field, $value + $by);
@@ -423,7 +460,7 @@ class AutomationRun
 			}
 
 			foreach ($block['data']['toggle'] ?? [] as $field) {
-				$value = $this->states[$uuid][$field] ?? $this->value_of($uuid, $field);
+				$value = $this->value_of($uuid, $field);
 
 				if ($value !== null) {
 					$this->states[$uuid][$field] = !$value;
@@ -962,7 +999,7 @@ class AutomationRun
 	}
 
 	/**
-	 * Get the value of a device's state
+	 * Get the value of a device's state, as the blocks that acted before in this run left it
 	 *
 	 * The first time a device is read, the states of all the devices the board reads
 	 * are loaded together.
@@ -973,6 +1010,11 @@ class AutomationRun
 	 */
 	private function value_of(string $uuid, string $field): mixed
 	{
+		//* As the blocks before it in this run left it: what comes after a Set State sees what it set
+		if (array_key_exists($field, $this->states[$uuid] ?? [])) {
+			return $this->states[$uuid][$field];
+		}
+
 		if (!array_key_exists($uuid, $this->values)) {
 			$uuids = $this->blocks->where('type', 'device')->pluck('data.device')->push($uuid)
 				->filter()

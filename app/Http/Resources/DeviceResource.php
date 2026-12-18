@@ -9,7 +9,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 /**
  * A device as the web interface sees it
  *
- * Expects abilities, states and board.channel to be loaded.
+ * Expects abilities, states, room, tile_group and board.channel to be loaded.
  *
  * @mixin Device
  */
@@ -35,6 +35,8 @@ class DeviceResource extends JsonResource
 			//* Its board's home; null while the board is in none
 			'home_uuid'		=> $this->board->home?->uuid,
 			'room_uuid'		=> $this->room?->uuid,
+			//* The dashboard group it's shown in, in its room: null for none
+			'group_uuid'	=> $this->tile_group?->uuid,
 			//* Its place among the home's devices and scenes: null until it's dragged
 			'position'		=> $this->position,
 			'is_passive'	=> $this->is_passive,

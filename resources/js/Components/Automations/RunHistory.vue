@@ -145,6 +145,12 @@ const cause_of = (run) => {
         case 'scene_block':
             return { icon: 'sym_r_auto_awesome', text: 'Set by a Scene block' };
 
+        case 'stopped': {
+            const person = !run.user ? 'someone who has left' : run.user.uuid === my_uuid.value ? 'you' : run.user.name;
+
+            return { icon: 'sym_r_stop_circle', text: `Stopped by ${person}: its devices put back` };
+        }
+
         default:
             return { icon: 'sym_r_save', text: 'The board was saved' };
     }

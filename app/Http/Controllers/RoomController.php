@@ -87,6 +87,7 @@ class RoomController extends Controller
 	 * Make the given devices the only ones in the room
 	 *
 	 * The listed devices move in from wherever they were, the rest leave the room.
+	 * Those that move leave their dashboard group, which stays where it is.
 	 *
 	 * @param Home $home
 	 * @param Room $room
@@ -95,8 +96,8 @@ class RoomController extends Controller
 	 */
 	private function place_devices(Home $home, Room $room, array $uuids): void
 	{
-		Device::inHome($home)->where('room_id', $room->id)->whereNotIn('uuid', $uuids)->update(['room_id' => null]);
-		Device::inHome($home)->whereIn('uuid', $uuids)->update(['room_id' => $room->id]);
+		Device::inHome($home)->where('room_id', $room->id)->whereNotIn('uuid', $uuids)->update(['room_id' => null, 'tile_group_id' => null]);
+		Device::inHome($home)->whereIn('uuid', $uuids)->where($this->elsewhere($room))->update(['room_id' => $room->id, 'tile_group_id' => null]);
 
 		//* Mass updates fire no Device events
 		$home->forget_cached_devices();
@@ -106,6 +107,7 @@ class RoomController extends Controller
 	 * Make the given scenes the only ones in the room
 	 *
 	 * The listed scenes move in from wherever they were, the rest leave the room.
+	 * Those that move leave their dashboard group, which stays where it is.
 	 *
 	 * @param Home $home
 	 * @param Room $room
@@ -114,7 +116,18 @@ class RoomController extends Controller
 	 */
 	private function place_scenes(Home $home, Room $room, array $uuids): void
 	{
-		$home->scenes()->where('room_id', $room->id)->whereNotIn('uuid', $uuids)->update(['room_id' => null]);
-		$home->scenes()->whereIn('uuid', $uuids)->update(['room_id' => $room->id]);
+		$home->scenes()->where('room_id', $room->id)->whereNotIn('uuid', $uuids)->update(['room_id' => null, 'tile_group_id' => null]);
+		$home->scenes()->whereIn('uuid', $uuids)->where($this->elsewhere($room))->update(['room_id' => $room->id, 'tile_group_id' => null]);
+	}
+
+	/**
+	 * Narrow a query to what's in another room, or in none
+	 *
+	 * @param Room $room
+	 * @return \Closure
+	 */
+	private function elsewhere(Room $room): \Closure
+	{
+		return fn($query) => $query->whereNull('room_id')->orWhere('room_id', '!=', $room->id);
 	}
 }

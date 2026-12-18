@@ -67,6 +67,7 @@ export default {
             commit('devices/set_all', data.devices, { root: true });
             commit('boards/set_all', data.boards, { root: true });
             commit('automations/set_all', data.automations, { root: true });
+            commit('groups/set_all', data.groups, { root: true });
             commit('set_loaded', true);
 
             dispatch('listen', data);
@@ -101,6 +102,8 @@ export default {
                     commit('boards/set_status', push, { root: true });
                 },
                 'data.changed': () => dispatch('refresh_after_push'),
+                // A scene's run: whether its Sleeps and Loops are at work
+                'automation.ran': (push) => commit('automations/set_timers', push, { root: true }),
             });
         },
     },

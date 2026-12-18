@@ -1,11 +1,14 @@
 <script setup>
-// A scene as a small tile among the devices on the dashboard, half as wide as
-// a device's: tapping it sets the scene, running its board as the devices are
-// now. Holding it still is a `long-press`, which picks it up to move it, for
-// those who arrange the home. Its menu is on the Automations page.
-import { onBeforeUnmount, ref } from 'vue';
+// A scene as a tile among the devices on the dashboard, as big as a device's:
+// tapping it sets the scene, running its board as the devices are now. While
+// its Sleeps or Loops are at work, it's tinted and has a Stop, which puts its
+// devices back as they were. Holding it still is a `long-press`, which picks it
+// up to move it, for those who arrange the home. Its menu is on the Automations page.
+import { computed, ref } from 'vue';
 import { useQuasar } from 'quasar';
 import { useStore } from 'vuex';
+import { use_long_press } from '@/composables/use_long_press';
+import { is_at_work, use_stop_scene } from '@/composables/use_scenes';
 
 const props = defineProps({
     scene: {
@@ -18,6 +21,9 @@ const emit = defineEmits(['long-press']);
 
 const $q = useQuasar();
 const store = useStore();
+
+const at_work = computed(() => is_at_work(props.scene));
+const { stopping, stop } = use_stop_scene();
 
 // While it's being set, for the spinner. The devices change on screen as the
 // server tells every open page.
@@ -36,102 +42,64 @@ const set_scene = async () => {
     }
 };
 
-// The click that ends a long press shouldn't set the scene
-let suppress_click = false;
-
-const suppress_next_click = () => {
-    const release = () => setTimeout(() => (suppress_click = false));
-
-    suppress_click = true;
-
-    // A touch the browser took over ends without a pointerup
-    window.addEventListener('pointerup', release, { once: true });
-    window.addEventListener('touchend', release, { once: true });
-};
-
-// Long press: held still for a moment
-const LONG_PRESS_MS = 450;
-let press = null;
-
-const end_press = () => {
-    clearTimeout(press?.timer);
-    press = null;
-};
-
-const on_pointerdown = (event) => {
-    if (event.button !== 0) {
-        return;
-    }
-
-    press = {
-        x: event.clientX,
-        y: event.clientY,
-        timer: setTimeout(() => {
-            const { x, y } = press;
-
-            end_press();
-            suppress_next_click();
-            navigator.vibrate?.(10);
-            emit('long-press', x, y);
-        }, LONG_PRESS_MS),
-    };
-};
-
-// Moving is not holding still
-const on_pointermove = (event) => {
-    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8) {
-        end_press();
-    }
-};
-
-onBeforeUnmount(end_press);
+const { press_handlers, was_long_press } = use_long_press((x, y) => emit('long-press', x, y));
 
 const on_click = () => {
-    if (!suppress_click && !setting.value) {
+    if (!was_long_press() && !setting.value) {
         set_scene();
     }
 };
 </script>
 
 <template>
-    <button
-        type="button"
+    <div
         class="scene-tile tone-amber"
-        :class="{ 'scene-tile--setting': setting }"
-        :title="scene.name"
-        :aria-label="`Set ${scene.name}`"
-        :aria-busy="setting"
-        @click="on_click"
-        @pointerdown="on_pointerdown"
-        @pointermove="on_pointermove"
-        @pointerup="end_press"
-        @pointercancel="end_press"
+        :class="{ 'scene-tile--busy': setting || at_work }"
+        v-on="press_handlers"
         @contextmenu.prevent
     >
-        <span class="scene-tile__icon">
-            <q-spinner v-if="setting" size="22px" />
-            <q-icon v-else name="sym_r_auto_awesome" size="24px" />
-        </span>
-        <span class="scene-tile__name">{{ scene.name }}</span>
-    </button>
+        <button
+            type="button"
+            class="scene-tile__main"
+            :title="scene.name"
+            :aria-label="`Set ${scene.name}`"
+            :aria-busy="setting"
+            @click="on_click"
+        >
+            <span class="scene-tile__icon">
+                <q-spinner v-if="setting" size="26px" />
+                <q-icon v-else name="sym_r_auto_awesome" size="28px" />
+            </span>
+            <span class="scene-tile__name ellipsis">{{ scene.name }}</span>
+        </button>
+
+        <button
+            v-if="at_work"
+            type="button"
+            class="scene-tile__stop"
+            :aria-label="`Stop ${scene.name}`"
+            :disabled="stopping === scene.uuid"
+            @click="stop(scene)"
+            @pointerdown.stop
+        >
+            <q-spinner v-if="stopping === scene.uuid" size="20px" />
+            <q-icon v-else name="sym_r_stop" size="24px" />
+            <q-tooltip>Stop, and put its devices back as they were</q-tooltip>
+        </button>
+    </div>
 </template>
 
 <style scoped>
-/* As tall as a device's tile, so they line up in a row */
+/* The same size and shape as a device's tile */
 .scene-tile {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 12px;
-    width: 100%;
     min-height: 96px;
-    padding: 0 16px 0 20px;
-    border: 0;
-    border-radius: 28px;
+    border-radius: 36px;
     background: var(--md-tile);
     color: var(--md-on-surface);
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
+    overflow: hidden;
     user-select: none;
     touch-action: pan-y;
     -webkit-tap-highlight-color: transparent;
@@ -142,62 +110,111 @@ const on_click = () => {
         transform 0.15s cubic-bezier(0.2, 0, 0, 1);
 }
 
-.scene-tile:hover {
-    background: color-mix(in srgb, var(--md-on-surface) 6%, var(--md-tile));
-}
-
 .scene-tile:active {
-    transform: scale(0.97);
+    transform: scale(0.98);
 }
 
-.scene-tile:focus-visible {
-    outline: 3px solid var(--md-primary);
-    outline-offset: -3px;
-}
-
-/* Being set: tinted like a device that's on */
-.scene-tile--setting {
+/* Being set, or at work: tinted like a device that's on */
+.scene-tile--busy {
     background: color-mix(in srgb, var(--tone-container) 45%, var(--md-tile));
     color: var(--tone-on-container);
-    cursor: progress;
+}
+
+.scene-tile__main {
+    flex: 1;
+    min-width: 0;
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 0 12px 0 24px;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.scene-tile__main:hover {
+    background: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.scene-tile__main:focus-visible {
+    outline: 3px solid var(--md-primary);
+    outline-offset: -3px;
 }
 
 .scene-tile__icon {
     flex: none;
     display: grid;
     place-items: center;
-    width: 24px;
-    height: 24px;
+    width: 28px;
+    height: 28px;
     color: var(--tone-solid);
 }
 
-/* A long name takes two lines */
 .scene-tile__name {
     min-width: 0;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-    overflow-wrap: anywhere;
-    font-size: 15px;
+    font-size: 16px;
     font-weight: 500;
     line-height: 1.3;
 }
 
-/* Four to a row on phones: the icon on top, the name under it */
+/* Like a device's arrow */
+.scene-tile__stop {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    margin-right: 20px;
+    border: 0;
+    border-radius: 50%;
+    background: var(--md-surface);
+    color: var(--md-on-surface);
+    cursor: pointer;
+    transition: box-shadow 0.2s ease;
+}
+
+.scene-tile__stop:hover {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--md-surface) 50%, transparent);
+}
+
+.scene-tile__stop:focus-visible {
+    outline: 3px solid var(--md-primary);
+    outline-offset: 2px;
+}
+
+/* Two to a row on phones: the icon and the Stop on top, the name under them */
 @media (max-width: 599.98px) {
     .scene-tile {
+        align-items: stretch;
+        min-height: 112px;
+        border-radius: 28px;
+    }
+
+    .scene-tile__main {
         flex-direction: column;
         align-items: flex-start;
         justify-content: space-between;
-        gap: 8px;
-        min-height: 112px;
-        padding: 14px 12px;
-        border-radius: 24px;
+        gap: 12px;
+        padding: 16px;
     }
 
     .scene-tile__name {
-        font-size: 13px;
+        max-width: 100%;
+        font-size: 15px;
+    }
+
+    .scene-tile__stop {
+        position: absolute;
+        top: 12px;
+        right: 12px;
+        width: 36px;
+        height: 36px;
+        margin: 0;
     }
 }
 </style>

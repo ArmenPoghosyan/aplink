@@ -45,6 +45,8 @@ class UpdateDeviceRequest extends FormRequest
 	/**
 	 * Get the device's new values, with the room by its id
 	 *
+	 * Moved to another room, it leaves its dashboard group, which stays in the old one.
+	 *
 	 * @return array<string, mixed>
 	 */
 	public function changes(): array
@@ -54,6 +56,10 @@ class UpdateDeviceRequest extends FormRequest
 		if ($this->safe()->has('room_uuid')) {
 			$room_uuid			= $this->validated('room_uuid');
 			$changes['room_id']	= $room_uuid ? Room::where('uuid', $room_uuid)->value('id') : null;
+
+			if ($changes['room_id'] != $this->route('device')->room_id) {
+				$changes['tile_group_id'] = null;
+			}
 		}
 
 		return $changes;

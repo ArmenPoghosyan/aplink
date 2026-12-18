@@ -69,13 +69,37 @@ export default {
             }
         },
 
-        // The given scenes move into the room, the home's others leave it
+        // The given scenes move into the room, the home's others leave it. Those
+        // that move leave their dashboard group, which stays where it is.
         place_in_room(state, { home_uuid, room_uuid, uuids }) {
             for (const automation of state.automations) {
+                const moves_in = uuids.includes(automation.uuid) && automation.room_uuid !== room_uuid;
+                const moves_out = !uuids.includes(automation.uuid) && automation.home_uuid === home_uuid && automation.room_uuid === room_uuid;
+
+                if (moves_in || moves_out) {
+                    automation.room_uuid = moves_in ? room_uuid : null;
+                    automation.group_uuid = null;
+                }
+            }
+        },
+
+        // The given scenes are in the group and its room, the others leave it
+        place_in_group(state, { group_uuid, room_uuid, uuids }) {
+            for (const automation of state.automations) {
                 if (uuids.includes(automation.uuid)) {
+                    automation.group_uuid = group_uuid;
                     automation.room_uuid = room_uuid;
-                } else if (automation.home_uuid === home_uuid && automation.room_uuid === room_uuid) {
-                    automation.room_uuid = null;
+                } else if (automation.group_uuid === group_uuid) {
+                    automation.group_uuid = null;
+                }
+            }
+        },
+
+        // Its group was deleted: it stays in its room, among the others
+        leave_group(state, group_uuid) {
+            for (const automation of state.automations) {
+                if (automation.group_uuid === group_uuid) {
+                    automation.group_uuid = null;
                 }
             }
         },
@@ -106,9 +130,19 @@ export default {
             commit('put', data.automation);
         },
 
-        // Runs it by hand, or sets the scene, as the devices are now: its Start blocks fire too
-        async run(_, uuid) {
-            await axios.post(route('automations.run', uuid));
+        // Runs it by hand, or sets the scene, as the devices are now: its Start blocks fire too.
+        // A scene whose Sleeps or Loops are at work then can be stopped.
+        async run({ commit }, uuid) {
+            const { data } = await axios.post(route('automations.run', uuid));
+
+            commit('set_timers', { uuid, timers: data.timers });
+        },
+
+        // Stops a scene that's at work, and puts back the states it changed
+        async stop({ commit }, uuid) {
+            await axios.post(route('automations.stop', uuid));
+
+            commit('set_timers', { uuid, timers: {} });
         },
 
         async remove({ commit }, uuid) {

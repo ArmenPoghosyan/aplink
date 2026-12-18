@@ -7,7 +7,7 @@ use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
 /**
- * Puts a home's devices and scenes in the order they are shown in on the dashboard
+ * Puts a home's devices, scenes and groups in the order they are shown in on the dashboard
  */
 class OrderTilesRequest extends FormRequest
 {
@@ -30,12 +30,16 @@ class OrderTilesRequest extends FormRequest
 		$home = $this->home();
 
 		return [
-			//* The uuids of the home's devices and scenes, mixed, in their new order
+			//* The uuids of the home's devices, scenes and groups, mixed, in their new order
 			'tiles'		=> 'required|array',
 			'tiles.*'	=> [
 				'string',
 				'distinct',
-				Rule::in($home->devices()->pluck('devices.uuid')->concat($home->scenes()->pluck('uuid'))),
+				Rule::in(
+					$home->devices()->pluck('devices.uuid')
+						->concat($home->scenes()->pluck('uuid'))
+						->concat($home->groups()->pluck('uuid'))
+				),
 			],
 		];
 	}

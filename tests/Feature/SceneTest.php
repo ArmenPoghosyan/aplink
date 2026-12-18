@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Helpers\Consts;
 use App\Models\{Automation, AutomationTimer, Board, BoardChannel, Device, Home, User};
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Laravel\Passport\Passport;
@@ -131,6 +132,98 @@ class SceneTest extends TestCase
             ->getJson(route('automations.runs', $scene))
             ->assertJsonPath('runs.0.cause', 'run_now')
             ->assertJsonPath('runs.0.user.name', 'guest');
+    }
+
+    public function test_a_bedtime_scene_dims_the_lights_it_switched_on_until_they_are_dark(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-17 22:00:00'));
+        $this->lamp->save_states(['on_off' => false, 'brightness' => 0]);
+
+        // On at full brightness, then 50 dimmer every 5 seconds till it's 0: the Loop sees the
+        // brightness the Set State set, not the lamp as it was, off at 0
+        $scene = $this->scene('Bedtime', [
+            $this->block('light', 'device', ['device' => $this->lamp->uuid]),
+            $this->block('full', 'set_state', ['devices' => [$this->lamp->uuid], 'state' => ['on_off' => true, 'brightness' => 100]]),
+            $this->block('fade', 'loop', ['operator' => '=', 'value' => 0, 'amount' => 5, 'unit' => 'seconds']),
+            $this->block('dimmer', 'adjust', ['devices' => [$this->lamp->uuid], 'by' => ['brightness' => -50]]),
+        ], [
+            ['light', 'brightness', 'fade'],
+            ['fade', 'do', 'dimmer'],
+        ]);
+
+        MQTT::shouldReceive('publish')->twice();
+
+        $this->actingAs($this->ann)
+            ->postJson(route('automations.run', $scene))
+            ->assertOk();
+
+        $this->assertSame(['brightness' => 50, 'on_off' => true], $this->lamp->fresh()->get_states()->sortKeys()->all());
+        $this->assertSame(1, $scene->timers()->count());
+
+        $this->travel(5)->seconds();
+        AutomationTimer::go_off_due();
+        $this->assertSame(0, $this->lamp->fresh()->get_states()['brightness']);
+
+        // Dark: done
+        $this->travel(5)->seconds();
+        AutomationTimer::go_off_due();
+        $this->assertSame(0, $scene->timers()->count());
+    }
+
+    public function test_a_scene_at_work_is_stopped_and_puts_its_devices_back(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-17 22:00:00'));
+        $this->lamp->save_states(['on_off' => false, 'brightness' => 30]);
+        $this->fan->save_states(['on_off' => true]);
+
+        $scene = $this->scene('Bedtime', [
+            $this->block('light', 'device', ['device' => $this->lamp->uuid]),
+            $this->block('full', 'set_state', ['devices' => [$this->lamp->uuid], 'state' => ['on_off' => true, 'brightness' => 100]]),
+            $this->block('fade', 'loop', ['operator' => '=', 'value' => 0, 'amount' => 5, 'unit' => 'seconds']),
+            $this->block('dimmer', 'adjust', ['devices' => [$this->lamp->uuid], 'by' => ['brightness' => -50]]),
+        ], [
+            ['light', 'brightness', 'fade'],
+            ['fade', 'do', 'dimmer'],
+        ]);
+
+        $guest = $this->user('guest@example.com');
+        $this->flat->users()->attach($guest->id, ['is_owner' => false]);
+
+        // Set, then set again while at work: what it puts back is from before it was first set
+        MQTT::shouldReceive('publish')->times(3);
+
+        $this->actingAs($guest)
+            ->postJson(route('automations.run', $scene))
+            ->assertOk()
+            ->assertJsonStructure(['timers' => ['fade']]);
+
+        $this->actingAs($guest)->postJson(route('automations.run', $scene))->assertOk();
+
+        // Only the states its blocks change are saved: not the fan's
+        $this->assertSame([$this->lamp->uuid => ['on_off' => false, 'brightness' => 30]], $scene->fresh()->saved_states);
+
+        $this->actingAs($guest)
+            ->postJson(route('automations.stop', $scene))
+            ->assertOk();
+
+        $this->assertSame(['brightness' => 30, 'on_off' => false], $this->lamp->fresh()->get_states()->sortKeys()->all());
+        $this->assertSame(0, $scene->timers()->count());
+        $this->assertNull($scene->fresh()->saved_states);
+
+        $this->assertDatabaseHas('device_state_changes', ['device_id' => $this->lamp->id, 'via' => 'app', 'user_id' => $guest->id]);
+
+        $this->actingAs($this->ann)
+            ->getJson(route('automations.runs', $scene))
+            ->assertJsonPath('runs.0.cause', 'stopped')
+            ->assertJsonPath('runs.0.user.name', 'guest')
+            ->assertJsonPath("runs.0.states.{$this->lamp->uuid}.brightness", 30);
+
+        // No longer at work, and an automation isn't stopped
+        $this->actingAs($guest)->postJson(route('automations.stop', $scene))->assertStatus(409);
+
+        $automation = $this->flat->automations()->create(['name' => 'Warm']);
+
+        $this->actingAs($this->ann)->postJson(route('automations.stop', $automation))->assertStatus(409);
     }
 
     public function test_a_scene_never_runs_for_a_change_or_the_clock(): void
@@ -422,6 +515,116 @@ class SceneTest extends TestCase
         $this->actingAs($guest)
             ->patchJson(route('homes.order', $this->flat), ['tiles' => [$scene->uuid]])
             ->assertForbidden();
+    }
+
+    public function test_owners_group_devices_and_scenes_on_the_dashboard(): void
+    {
+        $scene = $this->scene('Movie night', [], []);
+        $living = $this->flat->rooms()->create(['name' => 'Living Room']);
+        $this->lamp->update(['position' => 3]);
+        $scene->update(['position' => 1]);
+
+        // Made of a device and a scene: it takes the first of their places, and they move to its room
+        $group = $this->actingAs($this->ann)
+            ->postJson(route('homes.groups.store', $this->flat), ['name' => 'Evening', 'room_uuid' => $living->uuid, 'items' => [$this->lamp->uuid, $scene->uuid]])
+            ->assertOk()
+            ->assertJsonPath('group.name', 'Evening')
+            ->assertJsonPath('group.room_uuid', $living->uuid)
+            ->assertJsonPath('group.position', 1)
+            ->assertJsonPath('group.is_group', true)
+            ->json('group.uuid');
+
+        $this->assertSame($living->id, $this->lamp->fresh()->room_id);
+        $this->assertSame($living->id, $scene->fresh()->room_id);
+
+        $this->actingAs($this->ann)
+            ->getJson(route('init'))
+            ->assertJsonFragment(['uuid' => $group, 'name' => 'Evening'])
+            ->assertJsonFragment(['uuid' => $this->lamp->uuid, 'group_uuid' => $group])
+            ->assertJsonFragment(['uuid' => $scene->uuid, 'room_uuid' => $living->uuid, 'group_uuid' => $group])
+            ->assertJsonFragment(['uuid' => $this->fan->uuid, 'group_uuid' => null]);
+
+        // It takes a place among the devices and scenes
+        $this->actingAs($this->ann)
+            ->patchJson(route('homes.order', $this->flat), ['tiles' => [$this->fan->uuid, $group, $scene->uuid, $this->lamp->uuid]])
+            ->assertOk();
+
+        $this->assertSame(1, $this->flat->groups()->first()->position);
+        $this->assertSame(3, $this->lamp->fresh()->position);
+
+        // What's in it changes: the scene leaves and stays in the room, the fan joins and moves in
+        $this->actingAs($this->ann)
+            ->patchJson(route('homes.groups.update', [$this->flat, $group]), ['name' => 'Lights', 'items' => [$this->lamp->uuid, $this->fan->uuid]])
+            ->assertOk()
+            ->assertJsonPath('group.name', 'Lights');
+
+        $this->assertNull($scene->fresh()->tile_group_id);
+        $this->assertSame($living->id, $scene->fresh()->room_id);
+        $this->assertSame($living->id, $this->fan->fresh()->room_id);
+        $this->assertNotNull($this->fan->fresh()->tile_group_id);
+
+        // Moved to no room, what's in it goes along
+        $this->actingAs($this->ann)
+            ->patchJson(route('homes.groups.update', [$this->flat, $group]), ['room_uuid' => null])
+            ->assertOk()
+            ->assertJsonPath('group.room_uuid', null);
+
+        $this->assertNull($this->lamp->fresh()->room_id);
+        $this->assertNull($this->fan->fresh()->room_id);
+
+        // A device moved to another room leaves it; saved in the same room, it stays
+        $this->actingAs($this->ann)
+            ->patchJson(route('devices.update', $this->lamp), ['room_uuid' => null])
+            ->assertOk()
+            ->assertJsonPath('device.group_uuid', $group);
+
+        $this->actingAs($this->ann)
+            ->patchJson(route('devices.update', $this->lamp), ['room_uuid' => $living->uuid])
+            ->assertOk()
+            ->assertJsonPath('device.group_uuid', null);
+
+        // So does one the room dialog moves
+        $this->actingAs($this->ann)
+            ->patchJson(route('homes.rooms.update', [$this->flat, $living]), ['name' => 'Living Room', 'devices' => [$this->lamp->uuid, $this->fan->uuid]])
+            ->assertOk();
+
+        $this->assertNull($this->fan->fresh()->tile_group_id);
+
+        // Only the home's devices and scenes, and only by those who arrange it
+        $theirs = $this->home($this->user('bob@example.com'), 'Elsewhere')->automations()->create(['name' => 'Theirs', 'is_scene' => true]);
+
+        $this->actingAs($this->ann)
+            ->patchJson(route('homes.groups.update', [$this->flat, $group]), ['items' => [$theirs->uuid]])
+            ->assertJsonValidationErrors('items.0');
+
+        $this->actingAs($this->ann)
+            ->patchJson(route('homes.groups.update', [$this->flat, $group]), ['items' => []])
+            ->assertJsonValidationErrors('items');
+
+        $guest = $this->user('guest@example.com');
+        $this->flat->users()->attach($guest->id, ['is_owner' => false]);
+
+        $this->actingAs($guest)
+            ->patchJson(route('homes.groups.update', [$this->flat, $group]), ['name' => 'Mine'])
+            ->assertForbidden();
+
+        $this->actingAs($guest)
+            ->deleteJson(route('homes.groups.destroy', [$this->flat, $group]))
+            ->assertForbidden();
+
+        // Deleted, what was in it stays where it was
+        $this->actingAs($this->ann)
+            ->patchJson(route('homes.groups.update', [$this->flat, $group]), ['items' => [$this->fan->uuid, $scene->uuid]])
+            ->assertOk();
+
+        $this->actingAs($this->ann)
+            ->deleteJson(route('homes.groups.destroy', [$this->flat, $group]))
+            ->assertOk();
+
+        $this->assertSame(0, $this->flat->groups()->count());
+        $this->assertNull($this->fan->fresh()->tile_group_id);
+        $this->assertNull($scene->fresh()->tile_group_id);
+        $this->assertNull($scene->fresh()->room_id);
     }
 
     // A scene of the flat, with its board

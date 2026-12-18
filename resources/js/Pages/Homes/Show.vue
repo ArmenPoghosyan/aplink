@@ -2,17 +2,23 @@
 // A home's devices and scenes, grouped by room. On desktops the rooms are also
 // listed beside them, to jump to one. A long press on a device opens its
 // controls, or, for those who arrange the home, picks it up to move it. They
-// move scenes the same way.
+// move scenes and groups the same way, and drop a device or a scene on another
+// to make a group of them, or on a group to put it in. A group is a tile that
+// opens, as wide as the room, to show what's in it.
 import { computed, ref, watch } from 'vue';
 import { Head } from '@inertiajs/vue3';
+import { useQuasar } from 'quasar';
 import { useStore } from 'vuex';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import DeviceSheet from '@/Components/Devices/DeviceSheet.vue';
 import DeviceTile from '@/Components/Devices/DeviceTile.vue';
+import GroupDialog from '@/Components/Groups/GroupDialog.vue';
+import GroupPanel from '@/Components/Groups/GroupPanel.vue';
+import GroupTile from '@/Components/Groups/GroupTile.vue';
 import RoomNav from '@/Components/Homes/RoomNav.vue';
+import SwitchAll from '@/Components/Homes/SwitchAll.vue';
 import SceneTile from '@/Components/Scenes/SceneTile.vue';
 import { link_to } from '@/composables/use_link';
-import { can_control, find_control, is_on } from '@/composables/use_devices';
 import { use_reorder } from '@/composables/use_reorder';
 
 const props = defineProps({
@@ -22,6 +28,7 @@ const props = defineProps({
     },
 });
 
+const $q = useQuasar();
 const store = useStore();
 
 // The header switches from the home on show
@@ -35,32 +42,37 @@ const home = computed(() => store.getters['homes/find'](props.home_uuid));
 const rooms = computed(() => store.getters['homes/rooms_of'](props.home_uuid));
 const devices = computed(() => store.getters['devices/in_home'](props.home_uuid));
 const scenes = computed(() => store.getters['automations/scenes_in_home'](props.home_uuid));
-const abilities = computed(() => store.state.catalog.abilities);
+const groups = computed(() => store.getters['groups/in_home'](props.home_uuid));
+
+const items_of = (group) => store.getters['groups/items_of'](group.uuid);
+
+// A device or scene whose group is gone, deleted on another page, is among the others
+const group_uuids = computed(() => new Set(groups.value.map((group) => group.uuid)));
+const in_group = (item) => group_uuids.value.has(item.group_uuid);
 
 // Where they were dragged to, then the others by name
 const by_position = (a, b) => (a.position ?? Infinity) - (b.position ?? Infinity) || a.name.localeCompare(b.name);
 
-// A section of the page: its devices, and its tiles, which are its devices and
-// scenes mixed, in their order. `in_section(room_uuid)` says what's in it.
-const make_section = (key, name, in_section) => {
+// A section of the page: its room, its devices, and its tiles, which are its
+// devices, scenes and groups mixed, in their order, without what's in the
+// groups. `in_section(room_uuid)` says what's in it.
+const make_section = (key, name, room_uuid, in_section) => {
     const section_devices = devices.value.filter((device) => in_section(device.room_uuid));
     const section_scenes = scenes.value.filter((scene) => in_section(scene.room_uuid));
+    const section_groups = groups.value.filter((group) => in_section(group.room_uuid));
+    const loose = [...section_devices, ...section_scenes].filter((item) => !in_group(item));
 
-    return {
-        key,
-        name,
-        devices: section_devices,
-        has_scenes: section_scenes.length > 0,
-        tiles: [...section_devices, ...section_scenes].sort(by_position),
-    };
+    return { key, name, room_uuid, devices: section_devices, tiles: [...loose, ...section_groups].sort(by_position) };
 };
 
 // Each room, then what's in no room. With no rooms at all there is one
 // untitled section of everything.
 const sections = computed(() => {
     const room_uuids = new Set(rooms.value.map((room) => room.uuid));
-    const list = rooms.value.map((room) => make_section(`room-${room.uuid}`, room.name, (room_uuid) => room_uuid === room.uuid));
-    const without_room = make_section('no-room', 'Not in a room', (room_uuid) => !room_uuids.has(room_uuid));
+    const list = rooms.value.map((room) =>
+        make_section(`room-${room.uuid}`, room.name, room.uuid, (room_uuid) => room_uuid === room.uuid),
+    );
+    const without_room = make_section('no-room', 'Not in a room', null, (room_uuid) => !room_uuids.has(room_uuid));
 
     if (!list.length) {
         return [{ ...without_room, key: 'devices', name: '' }];
@@ -75,27 +87,9 @@ const sections = computed(() => {
 
 const room_nav = computed(() => sections.value.filter((section) => section.name));
 
-// A section's devices that can be switched on and off right now
-const switchable = (section) =>
-    section.devices.filter((device) => can_control(device) && find_control(device, abilities.value, 'toggle'));
-
-// Whether "Turn on all" and "Turn off all" would each change something
-const can_switch_all = (section, on) => {
-    const devices = switchable(section);
-
-    return devices.length > 1 && devices.some((device) => is_on(device, abilities.value) !== on);
-};
-
-// Each board gets one message for all of its devices, so they switch together
-const switch_all = (section, on) =>
-    store.dispatch(
-        'devices/set_states',
-        Object.fromEntries(
-            switchable(section)
-                .filter((device) => is_on(device, abilities.value) !== on)
-                .map((device) => [device.uuid, { [find_control(device, abilities.value, 'toggle').field]: on }]),
-        ),
-    );
+// The groups open on this page, by uuid
+const open_groups = ref({});
+const toggle_group = (group) => (open_groups.value[group.uuid] = !open_groups.value[group.uuid]);
 
 // Device controls
 const sheet_open = ref(false);
@@ -107,32 +101,76 @@ const open_device = (device) => {
     sheet_open.value = true;
 };
 
-// Moving devices and scenes around. The section's tiles take each other's
-// places at once, and the order of the whole home, every section as it's
-// shown, is saved for everyone in it. Let go without moving, a held device
-// opens.
-const { dragging, start: pick_up, block_scroll } = use_reorder({
-    on_drop: (section_key, uuids) =>
-        store.dispatch('homes/order', {
-            home_uuid: props.home_uuid,
-            uuids: sections.value.flatMap((section) =>
-                section.key === section_key ? uuids : section.tiles.map((tile) => tile.uuid),
-            ),
+// Making or editing a group
+const group_dialog = ref({ open: false, group: null, room_uuid: null, items: [] });
+
+const edit_group = (group) => (group_dialog.value = { open: true, group, room_uuid: group.room_uuid, items: [] });
+
+// Each section is a list of its tiles, and each open group a list of what's in it
+const group_list = (group) => `group-${group.uuid}`;
+
+// The order of the whole home, every section as it's shown and what's in each
+// group right after it, with the `list` that was moved in its new order
+const home_order = (list, keys) => {
+    const order_of = (list_key, uuids) => (list_key === list ? keys : uuids);
+
+    return sections.value.flatMap((section) =>
+        order_of(section.key, section.tiles.map((tile) => tile.uuid)).flatMap((uuid) => {
+            const group = store.getters['groups/find'](uuid);
+
+            return group ? [uuid, ...order_of(group_list(group), items_of(group).map((item) => item.uuid))] : [uuid];
         }),
-    on_hold: (section_key, uuid) => {
+    );
+};
+
+// Dropped on a group, a device or a scene goes into it. Dropped on another, the
+// two make a new group, named in the dialog.
+const merge = async (list, uuid, target_uuid) => {
+    const group = store.getters['groups/find'](target_uuid);
+
+    if (!group) {
+        const section = sections.value.find((each) => each.key === list);
+
+        group_dialog.value = { open: true, group: null, room_uuid: section.room_uuid, items: [target_uuid, uuid] };
+        return;
+    }
+
+    try {
+        await store.dispatch('groups/update', {
+            uuid: group.uuid,
+            changes: { items: [...items_of(group).map((item) => item.uuid), uuid] },
+        });
+        $q.notify({ icon: 'sym_r_folder', message: `Added to ${group.name}.` });
+    } catch {
+        $q.notify({ type: 'negative', message: `Couldn't add it to ${group.name}. Try again.` });
+    }
+};
+
+// Moving devices, scenes and groups around. The list's tiles take each other's
+// places at once, and the order of the whole home is saved for everyone in it.
+// Let go without moving, a held device or closed group opens.
+const { dragging, start: pick_up, block_scroll } = use_reorder({
+    on_drop: (list, uuids) => store.dispatch('homes/order', { home_uuid: props.home_uuid, uuids: home_order(list, uuids) }),
+    on_hold: (list, uuid) => {
         const device = store.getters['devices/find'](uuid);
+        const group = store.getters['groups/find'](uuid);
 
         if (device) {
             open_device(device);
+        } else if (group && !open_groups.value[uuid]) {
+            toggle_group(group);
         }
     },
+    // Into a group in a room, not a group into anything
+    can_merge: (list, uuid) => !list.startsWith('group-') && !store.getters['groups/find'](uuid),
+    on_merge: merge,
 });
 
-// `tile` is a device or a scene
-const on_long_press = (section, tile, x, y) => {
+// `tile` is a device, a scene or a group, held in the `list` of `tiles`
+const on_long_press = (list, tiles, tile, x, y) => {
     if (!home.value?.can_manage) {
-        // A scene has no controls to open
-        if (!tile.is_scene) {
+        // Only a device has controls to open
+        if (!tile.is_scene && !tile.is_group) {
             open_device(tile);
         }
 
@@ -140,37 +178,51 @@ const on_long_press = (section, tile, x, y) => {
     }
 
     pick_up(
-        section.key,
-        section.tiles.map((section_tile) => section_tile.uuid),
+        list,
+        tiles.map((each) => each.uuid),
         tile.uuid,
         x,
         y,
     );
 };
 
-// A section's tiles, in the order they're being dragged into
-const shown_tiles = (section) => {
-    if (dragging.value?.list !== section.key) {
-        return section.tiles;
+// A list's tiles, in the order they're being dragged into
+const shown = (list, tiles) => {
+    if (dragging.value?.list !== list) {
+        return tiles;
     }
 
-    return dragging.value.keys
-        .map((uuid) => section.tiles.find((tile) => tile.uuid === uuid))
-        .filter(Boolean);
+    return dragging.value.keys.map((uuid) => tiles.find((tile) => tile.uuid === uuid)).filter(Boolean);
 };
 
-// The device or scene being moved, drawn under the pointer
+const slot_class = (tile) => ({
+    'device-slot--held': dragging.value?.key === tile.uuid,
+    'device-slot--target': dragging.value?.merge_target === tile.uuid,
+    'device-slot--open': tile.is_group && open_groups.value[tile.uuid],
+});
+
+// The device, scene or group being moved, drawn under the pointer
 const held_tile = computed(() => {
     const uuid = dragging.value?.key;
 
-    return uuid ? (store.getters['devices/find'](uuid) ?? store.getters['automations/find'](uuid)) : null;
+    if (!uuid) {
+        return null;
+    }
+
+    return store.getters['devices/find'](uuid) ?? store.getters['automations/find'](uuid) ?? store.getters['groups/find'](uuid);
 });
 
-const held_style = computed(() => ({
-    left: `${dragging.value.x - dragging.value.offset_x}px`,
-    top: `${dragging.value.y - dragging.value.offset_y}px`,
-    width: `${dragging.value.width}px`,
-}));
+// An open group is drawn closed, about as big as a device, under the pointer
+const held_style = computed(() => {
+    const { x, y, offset_x, offset_y, width } = dragging.value;
+    const is_group = held_tile.value?.is_group;
+
+    return {
+        left: `${x - (is_group ? Math.min(offset_x, 300) : offset_x)}px`,
+        top: `${y - (is_group ? Math.min(offset_y, 48) : offset_y)}px`,
+        width: `${is_group ? Math.min(width, 360) : width}px`,
+    };
+});
 </script>
 
 <template>
@@ -208,30 +260,7 @@ const held_style = computed(() => ({
                 <section v-for="section in sections" :id="section.key" :key="section.key" class="room-section">
                     <header v-if="section.name" class="room-section__header">
                         <h2 class="room-section__title ellipsis">{{ section.name }}</h2>
-                        <div class="row no-wrap" style="gap: 4px">
-                            <q-btn
-                                v-if="can_switch_all(section, true)"
-                                flat
-                                rounded
-                                no-caps
-                                dense
-                                padding="4px 12px"
-                                icon="sym_r_toggle_on"
-                                label="Turn on all"
-                                @click="switch_all(section, true)"
-                            />
-                            <q-btn
-                                v-if="can_switch_all(section, false)"
-                                flat
-                                rounded
-                                no-caps
-                                dense
-                                padding="4px 12px"
-                                icon="sym_r_toggle_off"
-                                label="Turn off all"
-                                @click="switch_all(section, false)"
-                            />
-                        </div>
+                        <SwitchAll :devices="section.devices" />
                     </header>
 
                     <TransitionGroup
@@ -239,27 +268,71 @@ const held_style = computed(() => ({
                         tag="div"
                         name="device"
                         class="device-grid"
-                        :class="{ 'device-grid--devices-only': !section.has_scenes }"
                         :data-reorder-list="section.key"
                         @touchmove="block_scroll"
                     >
                         <div
-                            v-for="tile in shown_tiles(section)"
+                            v-for="tile in shown(section.key, section.tiles)"
                             :key="tile.uuid"
                             class="device-slot"
-                            :class="{ 'device-slot--scene': tile.is_scene, 'device-slot--held': dragging?.key === tile.uuid }"
+                            :class="slot_class(tile)"
                             :data-reorder-key="tile.uuid"
                         >
+                            <!-- An open group, with its own list of what's in it -->
+                            <GroupPanel
+                                v-if="tile.is_group && open_groups[tile.uuid]"
+                                :group="tile"
+                                :items="items_of(tile)"
+                                :can_manage="home?.can_manage"
+                                @close="toggle_group(tile)"
+                                @edit="edit_group(tile)"
+                                @long-press="(x, y) => on_long_press(section.key, section.tiles, tile, x, y)"
+                            >
+                                <TransitionGroup
+                                    tag="div"
+                                    name="device"
+                                    class="device-grid"
+                                    :data-reorder-list="group_list(tile)"
+                                    @touchmove="block_scroll"
+                                >
+                                    <div
+                                        v-for="item in shown(group_list(tile), items_of(tile))"
+                                        :key="item.uuid"
+                                        class="device-slot"
+                                        :class="slot_class(item)"
+                                        :data-reorder-key="item.uuid"
+                                    >
+                                        <SceneTile
+                                            v-if="item.is_scene"
+                                            :scene="item"
+                                            @long-press="(x, y) => on_long_press(group_list(tile), items_of(tile), item, x, y)"
+                                        />
+                                        <DeviceTile
+                                            v-else
+                                            :device="item"
+                                            @open="open_device(item)"
+                                            @long-press="(x, y) => on_long_press(group_list(tile), items_of(tile), item, x, y)"
+                                        />
+                                    </div>
+                                </TransitionGroup>
+                            </GroupPanel>
+                            <GroupTile
+                                v-else-if="tile.is_group"
+                                :group="tile"
+                                :items="items_of(tile)"
+                                @open="toggle_group(tile)"
+                                @long-press="(x, y) => on_long_press(section.key, section.tiles, tile, x, y)"
+                            />
                             <SceneTile
-                                v-if="tile.is_scene"
+                                v-else-if="tile.is_scene"
                                 :scene="tile"
-                                @long-press="(x, y) => on_long_press(section, tile, x, y)"
+                                @long-press="(x, y) => on_long_press(section.key, section.tiles, tile, x, y)"
                             />
                             <DeviceTile
                                 v-else
                                 :device="tile"
                                 @open="open_device(tile)"
-                                @long-press="(x, y) => on_long_press(section, tile, x, y)"
+                                @long-press="(x, y) => on_long_press(section.key, section.tiles, tile, x, y)"
                             />
                         </div>
                     </TransitionGroup>
@@ -268,15 +341,24 @@ const held_style = computed(() => ({
             </div>
         </div>
 
-        <!-- The device or scene being moved, under the finger -->
+        <!-- The device, scene or group being moved, under the finger -->
         <Teleport to="body">
-            <div v-if="held_tile" class="held-device" :class="{ 'held-device--scene': held_tile.is_scene }" :style="held_style">
-                <SceneTile v-if="held_tile.is_scene" :scene="held_tile" />
+            <div v-if="held_tile" class="held-device" :style="held_style">
+                <GroupTile v-if="held_tile.is_group" :group="held_tile" :items="items_of(held_tile)" />
+                <SceneTile v-else-if="held_tile.is_scene" :scene="held_tile" />
                 <DeviceTile v-else :device="held_tile" />
             </div>
         </Teleport>
 
         <DeviceSheet v-model="sheet_open" :device="selected_device" @open-device="(uuid) => (selected_uuid = uuid)" />
+
+        <GroupDialog
+            v-model="group_dialog.open"
+            :home_uuid="home_uuid"
+            :room_uuid="group_dialog.room_uuid"
+            :group="group_dialog.group"
+            :items="group_dialog.items"
+        />
     </AuthenticatedLayout>
 </template>
 
@@ -343,35 +425,30 @@ const held_style = computed(() => ({
     text-align: center;
 }
 
-/* A device takes two columns and a scene one, so two scenes are as wide as a
-   device. Two devices to a row on phones. */
+/* Devices and scenes alike, two to a row on phones */
 .device-grid {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
 }
 
-/* The columns come in pairs, so a row is always whole devices wide */
 @media (min-width: 600px) {
     .device-grid {
-        grid-template-columns: repeat(auto-fill, minmax(138px, 1fr) minmax(138px, 1fr));
+        grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
         gap: 24px;
     }
 }
 
-.device-slot {
-    grid-column: span 2;
-}
-
-.device-slot--scene {
-    grid-column: span 1;
-}
-
-/* A device left alone on the last row of a phone takes the whole row */
+/* A tile left alone on the last row of a phone takes the whole row */
 @media (max-width: 599.98px) {
-    .device-grid--devices-only .device-slot:last-child:nth-child(odd) {
+    .device-slot:last-child:nth-child(odd) {
         grid-column: 1 / -1;
     }
+}
+
+/* An open group takes a row of its own */
+.device-slot--open {
+    grid-column: 1 / -1;
 }
 
 /* Moving devices: the others slide out of the way of the held one, whose
@@ -398,6 +475,14 @@ const held_style = computed(() => ({
     visibility: hidden;
 }
 
+/* Held over for a moment: letting go drops the moved tile into it */
+.device-slot--target {
+    outline: 3px solid var(--md-primary);
+    outline-offset: 3px;
+    transform: scale(0.96);
+    transition: transform 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+
 .held-device {
     position: fixed;
     z-index: 7000;
@@ -418,19 +503,6 @@ const held_style = computed(() => ({
 @media (max-width: 599.98px) {
     .held-device {
         border-radius: 28px;
-    }
-}
-
-/* A scene's place and the held scene take its tile's corners */
-.device-slot--scene,
-.held-device--scene {
-    border-radius: 28px;
-}
-
-@media (max-width: 599.98px) {
-    .device-slot--scene,
-    .held-device--scene {
-        border-radius: 24px;
     }
 }
 

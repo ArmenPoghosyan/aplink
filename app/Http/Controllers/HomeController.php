@@ -131,7 +131,9 @@ class HomeController extends Controller
 	}
 
 	/**
-	 * Show the home's devices and scenes in the given order, the same for everyone in it
+	 * Show the home's devices, scenes and groups in the given order, the same for everyone in it
+	 *
+	 * What's in a group takes places too: its order inside the group.
 	 *
 	 * @param OrderTilesRequest $request
 	 * @param Home $home
@@ -140,10 +142,15 @@ class HomeController extends Controller
 	public function order(OrderTilesRequest $request, Home $home): JsonResponse
 	{
 		$scene_uuids = $home->scenes()->pluck('uuid')->flip();
+		$group_uuids = $home->groups()->pluck('uuid')->flip();
 
-		DB::transaction(function () use ($request, $home, $scene_uuids) {
+		DB::transaction(function () use ($request, $home, $scene_uuids, $group_uuids) {
 			foreach ($request->validated('tiles') as $position => $uuid) {
-				$tiles = $scene_uuids->has($uuid) ? $home->scenes() : Device::inHome($home);
+				$tiles = match (true) {
+					$scene_uuids->has($uuid)	=> $home->scenes(),
+					$group_uuids->has($uuid)	=> $home->groups(),
+					default						=> Device::inHome($home),
+				};
 
 				$tiles->where('uuid', $uuid)->update(['position' => $position]);
 			}

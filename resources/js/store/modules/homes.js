@@ -125,15 +125,17 @@ export default {
             commit('remove_room', room.uuid);
             commit('devices/leave_room', room.uuid, { root: true });
             commit('automations/leave_room', room.uuid, { root: true });
+            commit('groups/leave_room', room.uuid, { root: true });
         },
 
-        // The home's devices and scenes, mixed, in the order the dashboard shows
-        // them now. Saved for everyone in the home.
+        // The home's devices, scenes and groups, mixed, in the order the dashboard
+        // shows them now, what's in a group right after it. Saved for everyone in the home.
         async order({ commit }, { home_uuid, uuids }) {
             const positions = Object.fromEntries(uuids.map((uuid, position) => [uuid, position]));
 
             commit('devices/set_positions', positions, { root: true });
             commit('automations/set_positions', positions, { root: true });
+            commit('groups/set_positions', positions, { root: true });
 
             try {
                 await axios.patch(route('homes.order', home_uuid), { tiles: uuids });

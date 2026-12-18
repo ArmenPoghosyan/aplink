@@ -38,6 +38,7 @@ import { COMPARING, GRID, block_defaults, block_id, can_wire } from '@/composabl
 import { copy_blocks, pasted_blocks } from '@/composables/use_board_clipboard';
 import { use_board_history } from '@/composables/use_board_history';
 import { link_to } from '@/composables/use_link';
+import { is_at_work, use_stop_scene } from '@/composables/use_scenes';
 import { listen } from '@/store/live';
 
 const props = defineProps({
@@ -59,6 +60,9 @@ const store = useStore();
 // blocks: setting it sets off its blocks that nothing is wired into
 const is_scene = props.automation.is_scene;
 const TRIGGERS = ['start', 'every', 'at'];
+
+// While a scene's Sleeps or Loops are at work, it can be stopped
+const { stopping, stop } = use_stop_scene();
 
 provide('editable', toRef(props, 'editable'));
 provide(
@@ -680,6 +684,20 @@ function add_group() {
                 {{ status_text }}
                 <q-btn v-if="status === 'failed'" flat dense no-caps color="primary" label="Try again" @click="save" />
             </div>
+
+            <q-btn
+                v-if="is_scene && is_at_work(automation)"
+                unelevated
+                rounded
+                no-caps
+                class="btn-tonal"
+                icon="sym_r_stop"
+                label="Stop"
+                :loading="stopping === automation.uuid"
+                @click="stop(automation)"
+            >
+                <q-tooltip>Stop its Sleeps and Loops, and put its devices back as they were</q-tooltip>
+            </q-btn>
 
             <q-btn
                 unelevated

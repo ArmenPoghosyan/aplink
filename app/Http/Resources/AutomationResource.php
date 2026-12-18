@@ -9,7 +9,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 /**
  * An automation as the web interface sees it, with its board as it was left
  *
- * Expects home to be loaded, and room and timers when there are several.
+ * Expects home to be loaded, and room, tile_group and timers when there are several.
  *
  * @mixin Automation
  */
@@ -30,6 +30,8 @@ class AutomationResource extends JsonResource
 			//* Where a scene is shown on the dashboard, among the devices: null for none,
 			//* or until it's dragged. Automations have neither.
 			'room_uuid'		=> $this->room?->uuid,
+			//* The dashboard group a scene is shown in, in its room: null for none
+			'group_uuid'	=> $this->tile_group?->uuid,
 			'position'		=> $this->position,
 			'name'			=> $this->name,
 			'is_enabled'	=> $this->is_enabled,

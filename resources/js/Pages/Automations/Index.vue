@@ -11,6 +11,7 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import MdSwitch from '@/Components/MdSwitch.vue';
 import SceneMenu from '@/Components/Scenes/SceneMenu.vue';
 import { link_to } from '@/composables/use_link';
+import { is_at_work, use_stop_scene } from '@/composables/use_scenes';
 
 const $q = useQuasar();
 const store = useStore();
@@ -21,6 +22,8 @@ const automations = computed(() => (home.value ? store.getters['automations/in_h
 const scenes = computed(() => (home.value ? store.getters['automations/scenes_in_home'](home.value.uuid) : []));
 
 const pluralize = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+const { stopping, stop } = use_stop_scene();
 
 const summary = computed(() => {
     const off = automations.value.filter((automation) => !automation.is_enabled).length;
@@ -231,6 +234,18 @@ const remove = (automation) => {
                         @click="run_now(scene)"
                     >
                         <q-tooltip>Set now</q-tooltip>
+                    </q-btn>
+
+                    <q-btn
+                        v-if="is_at_work(scene)"
+                        flat
+                        round
+                        icon="sym_r_stop"
+                        :aria-label="`Stop ${scene.name}`"
+                        :loading="stopping === scene.uuid"
+                        @click="stop(scene)"
+                    >
+                        <q-tooltip>Stop, and put its devices back as they were</q-tooltip>
                     </q-btn>
 
                     <q-btn v-if="can_manage" flat round icon="sym_r_more_vert" :aria-label="`More for ${scene.name}`">

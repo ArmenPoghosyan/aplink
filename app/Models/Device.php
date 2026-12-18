@@ -14,6 +14,7 @@ class Device extends Model
 		'uuid',
 		'board_id',
 		'room_id',
+		'tile_group_id',
 		'position',
 		'tone',
 		'internal_id',
@@ -53,6 +54,16 @@ class Device extends Model
 	public function room()
 	{
 		return $this->belongsTo(Room::class);
+	}
+
+	/**
+	 * Get the dashboard group it's shown in, if any
+	 *
+	 * @return BelongsTo
+	 */
+	public function tile_group()
+	{
+		return $this->belongsTo(TileGroup::class);
 	}
 
 	/** @return BelongsToMany */

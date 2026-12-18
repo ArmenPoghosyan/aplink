@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Events\AutomationRan;
 use App\Helpers\ChangedBy;
 use App\Services\{AutomationRun, TimeOfDay};
 use Illuminate\Broadcasting\PrivateChannel;
@@ -23,8 +24,10 @@ use Illuminate\Support\Facades\Cache;
  * Home, or by a Scene block, as Run now runs an automation, but with the blocks that
  * nothing is wired into acting in place of Start blocks. A change of a device's state
  * and the clock don't set it off, so it has no Start, Every or At blocks, and its
- * Between blocks decide only when it's set. On the dashboard it's shown among the devices, in a
- * room or in none, at its position.
+ * Between blocks decide only when it's set. On the dashboard it's shown among the devices,
+ * in a room or in none, at its position. Set while it's not at work, it saves the states
+ * its Set State and Adjust blocks change, as they are then; stopped while its Sleeps or
+ * Loops are still at work, it puts them back.
  *
  * Blocks: [{id, type: "device", position: {x, y}, data: {device: <uuid>}},
  *          {id, type: "start", position, data: {}},
@@ -72,6 +75,7 @@ class Automation extends Model
 		'home_id',
 		'is_scene',
 		'room_id',
+		'tile_group_id',
 		'position',
 		'name',
 		'is_enabled',
@@ -79,6 +83,7 @@ class Automation extends Model
 		'wires',
 		'viewport',
 		'snap',
+		'saved_states',
 	];
 
 	protected $casts = [
@@ -88,6 +93,7 @@ class Automation extends Model
 		'wires'			=> 'array',
 		'viewport'		=> 'array',
 		'snap'			=> 'boolean',
+		'saved_states'	=> 'array',
 	];
 
 	//* A new automation is on, with an empty board whose blocks snap to the grid
@@ -138,6 +144,16 @@ class Automation extends Model
 	public function room()
 	{
 		return $this->belongsTo(Room::class);
+	}
+
+	/**
+	 * Get the dashboard group a scene is shown in, if any
+	 *
+	 * @return BelongsTo
+	 */
+	public function tile_group()
+	{
+		return $this->belongsTo(TileGroup::class);
 	}
 
 	/** @return HasMany */
@@ -240,6 +256,46 @@ class Automation extends Model
 	}
 
 	/**
+	 * Check whether a Sleep or a Loop of its board is still at work: waiting, or repeating
+	 *
+	 * @return bool
+	 */
+	public function is_at_work(): bool
+	{
+		return $this->timers()->exists();
+	}
+
+	/**
+	 * Stop a scene that's still at work: its Sleeps and Loops stop, and the states it
+	 * changed go back to what they were before it was set
+	 *
+	 * Goes into its run history, with the states put back.
+	 *
+	 * @param User $user who stopped it
+	 * @return void
+	 */
+	public function stop(User $user): void
+	{
+		$saved = $this->saved_states ?? [];
+
+		$this->timers()->delete();
+		$this->update(['saved_states' => null]);
+
+		$this->logs()->create([
+			'cause'		=> AutomationLog::CAUSE_STOPPED,
+			'user_id'	=> $user->id,
+			'acted'		=> [],
+			'states'	=> $saved ?: null,
+		]);
+
+		if ($saved) {
+			$this->set_states($saved, ChangedBy::app($user));
+		}
+
+		broadcast(new AutomationRan($this->load('timers'), [], []));
+	}
+
+	/**
 	 * Run the automation from a block whose timer went off: an Every block's tick, an At
 	 * block's time, a Between's window opening or closing, a Sleep's end, a Loop's next round
 	 *
@@ -273,9 +329,10 @@ class Automation extends Model
 	 * A board that can't be reached doesn't stop what set the automation off.
 	 *
 	 * @param array<string, array<string, mixed>> $states each device's states, keyed by its uuid
+	 * @param ChangedBy|null $by who set them, for the devices' history; the automation when not given
 	 * @return void
 	 */
-	public function set_states(array $states): void
+	public function set_states(array $states, ?ChangedBy $by = null): void
 	{
 		self::$depth++;
 
@@ -297,7 +354,7 @@ class Automation extends Model
 			Device::push_states(
 				$devices->filter(fn(Device $device) => $states->has($device->uuid)),
 				$states->all(),
-				ChangedBy::automation($this),
+				$by ?? ChangedBy::automation($this),
 			);
 		} catch (\Throwable $th) {
 			report($th);
