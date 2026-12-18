@@ -38,10 +38,33 @@ class AppServiceProvider extends ServiceProvider
             ['uuid' => $user->uuid, 'hash' => sha1($user->getEmailForVerification())],
         ));
 
-        // The access an assistant like Claude asks for through the MCP server (routes/ai.php)
+        // The access an assistant like Claude asks for through the MCP server (routes/ai.php),
+        // and the phone app's (routes/api.php)
         Passport::tokensCan([
             'mcp:use' => 'See and control the devices in your homes',
+            'app' => 'Use your homes, devices, scenes and automations in the aplink app',
         ]);
+
+        // The phone app signs in with the device flow: it opens /oauth/device with its code,
+        // the user signs in on the website and approves it there
+        Passport::deviceUserCodeView(
+            fn (array $parameters) => Inertia::render('Auth/DeviceCode', [
+                'user_code' => $parameters['request']->query('user_code', old('user_code', '')),
+                'error' => session('errors')?->first('user_code'),
+                'status' => session('status'),
+            ])
+        );
+
+        Passport::deviceAuthorizationView(
+            fn (array $parameters) => Inertia::render('Auth/DeviceAuthorize', [
+                'client' => $parameters['client']->only('id', 'name'),
+                'user' => $parameters['user']->only('uuid', 'name', 'email'),
+                'scopes' => $parameters['scopes'],
+                'authToken' => $parameters['authToken'],
+                'user_code' => $parameters['request']->query('user_code'),
+                'csrfToken' => csrf_token(),
+            ])
+        );
 
         Passport::authorizationView(
             fn (array $parameters) => Inertia::render('Auth/Authorize', [

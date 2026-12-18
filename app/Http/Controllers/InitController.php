@@ -27,7 +27,8 @@ class InitController extends Controller
 		return success([
 			'user'				=> $user->only('uuid', 'name', 'email'),
 			//* The home the user looked at last
-			'current_home_uuid'	=> $user->current_home($request->session()->get('home_id'))?->uuid,
+			//* The app has no session: its first home
+			'current_home_uuid'	=> $user->current_home($request->hasSession() ? $request->session()->get('home_id') : null)?->uuid,
 			'homes'				=> HomeResource::collection($homes)->resolve($request),
 			'rooms'				=> RoomResource::collection(
 				Room::whereIn('home_id', $home_ids)->with('home')->orderBy('name')->get()
