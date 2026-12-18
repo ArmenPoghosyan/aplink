@@ -66,12 +66,9 @@ export const use_devices = create((set, get) => ({
         });
     },
 
-    // { uuid: position }, for the devices dragged to new places
-    set_positions(positions) {
-        set({
-            devices: changed(get().devices, (device) => device.uuid in positions, (device) => ({ position: positions[device.uuid] }))
-                .sort(by_position),
-        });
+    // { uuid: place }, for the devices moved or resized on the dashboard (lib/tile_layout.js)
+    set_places(places) {
+        set({ devices: changed(get().devices, (device) => device.uuid in places, (device) => ({ place: places[device.uuid] })) });
     },
 
     // The given devices move into the room, the home's others leave it. Those

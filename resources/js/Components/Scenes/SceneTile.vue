@@ -95,7 +95,7 @@ const on_click = () => {
     position: relative;
     display: flex;
     align-items: center;
-    min-height: 96px;
+    height: 100%;
     border-radius: 36px;
     background: var(--md-tile);
     color: var(--md-on-surface);
@@ -187,12 +187,18 @@ const on_click = () => {
     outline-offset: 2px;
 }
 
-/* Two to a row on phones: the icon and the Stop on top, the name under them */
 @media (max-width: 599.98px) {
     .scene-tile {
-        align-items: stretch;
-        min-height: 112px;
         border-radius: 28px;
+    }
+}
+
+/* As much as fits its place on the grid, as a device's tile (DeviceTile.vue) */
+
+/* Narrow, or tall: the icon and the Stop on top, the name under them */
+@container tile (max-width: 279px) or (min-height: 160px) {
+    .scene-tile {
+        align-items: stretch;
     }
 
     .scene-tile__main {
@@ -215,6 +221,94 @@ const on_click = () => {
         width: 36px;
         height: 36px;
         margin: 0;
+    }
+}
+
+/* Three cells tall or more: all of it bigger. q-icon's size is set inline. */
+@container tile (min-height: 160px) {
+    .scene-tile__main {
+        padding: 20px;
+    }
+
+    .scene-tile__icon {
+        width: 36px;
+        height: 36px;
+    }
+
+    .scene-tile__icon .q-icon {
+        font-size: 36px !important;
+    }
+
+    .scene-tile__name {
+        font-size: 18px;
+    }
+
+    .scene-tile__stop {
+        top: 16px;
+        right: 16px;
+    }
+}
+
+/* A cell wide: the icon over the name, no room for the Stop */
+@container tile (max-width: 120px) {
+    .scene-tile__main {
+        gap: 8px;
+        padding: 12px;
+    }
+
+    .scene-tile__stop {
+        display: none;
+    }
+}
+
+/* A cell tall: the icon beside the name, and the Stop at the end where it fits */
+@container tile (max-height: 64px) {
+    .scene-tile {
+        align-items: center;
+    }
+
+    .scene-tile__main {
+        flex-direction: row;
+        align-items: center;
+        justify-content: flex-start;
+        gap: 12px;
+        padding: 0 12px 0 16px;
+    }
+
+    .scene-tile__icon {
+        width: 24px;
+        height: 24px;
+    }
+
+    .scene-tile__icon .q-icon {
+        font-size: 24px !important;
+    }
+
+    .scene-tile__stop {
+        position: relative;
+        top: auto;
+        right: auto;
+        width: 32px;
+        height: 32px;
+        margin-right: 12px;
+    }
+}
+
+@container tile (max-height: 64px) and (max-width: 219px) {
+    .scene-tile__stop {
+        display: none;
+    }
+}
+
+/* A cell alone: the icon */
+@container tile (max-height: 64px) and (max-width: 120px) {
+    .scene-tile__main {
+        justify-content: center;
+        padding: 0;
+    }
+
+    .scene-tile__name {
+        display: none;
     }
 }
 </style>

@@ -34,13 +34,13 @@ export const use_automations = create((set, get) => ({
         set({ automations: changed(get().automations, (automation) => automation.uuid === uuid, () => ({ timers })) });
     },
 
-    // { uuid: position }, for the scenes dragged to new places
-    set_positions(positions) {
+    // { uuid: place }, for the scenes moved or resized on the dashboard (lib/tile_layout.js)
+    set_places(places) {
         set({
             automations: changed(
                 get().automations,
-                (automation) => automation.uuid in positions,
-                (automation) => ({ position: positions[automation.uuid] }),
+                (automation) => automation.uuid in places,
+                (automation) => ({ place: places[automation.uuid] }),
             ),
         });
     },

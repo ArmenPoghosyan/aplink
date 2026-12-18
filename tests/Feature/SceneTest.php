@@ -483,37 +483,47 @@ class SceneTest extends TestCase
         $this->assertNull($scene->fresh()->room_id);
     }
 
-    public function test_the_dashboard_order_mixes_devices_and_scenes(): void
+    public function test_the_dashboard_layout_places_devices_and_scenes(): void
     {
         $scene = $this->scene('Movie night', [], []);
+        $place = fn(string $uuid, int $x, int $y, int $w, int $h) => ['uuid' => $uuid, 'grid' => null, 'x' => $x, 'y' => $y, 'w' => $w, 'h' => $h];
 
+        // On the grid of what's in no room, the lamp big, the scene small and the fan wide, with a hole above it
         $this->actingAs($this->ann)
-            ->patchJson(route('homes.order', $this->flat), ['tiles' => [$this->lamp->uuid, $scene->uuid, $this->fan->uuid]])
+            ->patchJson(route('homes.layout', $this->flat), ['tiles' => [
+                $place($this->lamp->uuid, 0, 0, 2, 2),
+                $place($scene->uuid, 3, 0, 1, 1),
+                $place($this->fan->uuid, 0, 3, 4, 1),
+            ]])
             ->assertOk();
 
-        $this->assertSame(0, $this->lamp->fresh()->position);
-        $this->assertSame(1, $scene->fresh()->position);
-        $this->assertSame(2, $this->fan->fresh()->position);
+        $this->assertSame(['grid' => null, 'x' => 0, 'y' => 0, 'w' => 2, 'h' => 2], $this->lamp->fresh()->place);
+        $this->assertSame(['grid' => null, 'x' => 3, 'y' => 0, 'w' => 1, 'h' => 1], $scene->fresh()->place);
 
         $this->actingAs($this->ann)
             ->getJson(route('init'))
-            ->assertJsonFragment(['uuid' => $scene->uuid, 'position' => 1])
-            ->assertJsonFragment(['uuid' => $this->fan->uuid, 'position' => 2]);
+            ->assertJsonFragment(['uuid' => $scene->uuid, 'place' => ['grid' => null, 'x' => 3, 'y' => 0, 'w' => 1, 'h' => 1]])
+            ->assertJsonFragment(['uuid' => $this->fan->uuid, 'place' => ['grid' => null, 'x' => 0, 'y' => 3, 'w' => 4, 'h' => 1]]);
+
+        // Inside the grid, at most four tall
+        $this->actingAs($this->ann)
+            ->patchJson(route('homes.layout', $this->flat), ['tiles' => [$place($this->lamp->uuid, 3, 0, 2, 2), $place($this->fan->uuid, 0, 0, 1, 5)]])
+            ->assertJsonValidationErrors(['tiles.0.w', 'tiles.1.h']);
 
         // Only the home's devices and scenes, not its automations
         $automation = $this->flat->automations()->create(['name' => 'Warm']);
         $theirs = $this->home($this->user('bob@example.com'), 'Elsewhere')->automations()->create(['name' => 'Theirs', 'is_scene' => true]);
 
         $this->actingAs($this->ann)
-            ->patchJson(route('homes.order', $this->flat), ['tiles' => [$automation->uuid, $theirs->uuid]])
-            ->assertJsonValidationErrors(['tiles.0', 'tiles.1']);
+            ->patchJson(route('homes.layout', $this->flat), ['tiles' => [$place($automation->uuid, 0, 0, 2, 2), $place($theirs->uuid, 2, 0, 2, 2)]])
+            ->assertJsonValidationErrors(['tiles.0.uuid', 'tiles.1.uuid']);
 
         // Those who arrange the home set it, for everyone in it
         $guest = $this->user('guest@example.com');
         $this->flat->users()->attach($guest->id, ['is_owner' => false]);
 
         $this->actingAs($guest)
-            ->patchJson(route('homes.order', $this->flat), ['tiles' => [$scene->uuid]])
+            ->patchJson(route('homes.layout', $this->flat), ['tiles' => [$place($scene->uuid, 0, 0, 2, 2)]])
             ->assertForbidden();
     }
 
@@ -521,16 +531,19 @@ class SceneTest extends TestCase
     {
         $scene = $this->scene('Movie night', [], []);
         $living = $this->flat->rooms()->create(['name' => 'Living Room']);
-        $this->lamp->update(['position' => 3]);
+        $lamp_place = ['grid' => $living->uuid, 'x' => 2, 'y' => 1, 'w' => 2, 'h' => 1];
+        $this->lamp->forceFill(['position' => 3, 'room_id' => $living->id, 'place' => $lamp_place])->save();
         $scene->update(['position' => 1]);
 
-        // Made of a device and a scene: it takes the first of their places, and they move to its room
+        // Made of a device and a scene: it takes the first of their positions and the place of
+        // the one the other was dropped on, and they move to its room
         $group = $this->actingAs($this->ann)
             ->postJson(route('homes.groups.store', $this->flat), ['name' => 'Evening', 'room_uuid' => $living->uuid, 'items' => [$this->lamp->uuid, $scene->uuid]])
             ->assertOk()
             ->assertJsonPath('group.name', 'Evening')
             ->assertJsonPath('group.room_uuid', $living->uuid)
             ->assertJsonPath('group.position', 1)
+            ->assertJsonPath('group.place', $lamp_place)
             ->assertJsonPath('group.is_group', true)
             ->json('group.uuid');
 
@@ -544,13 +557,16 @@ class SceneTest extends TestCase
             ->assertJsonFragment(['uuid' => $scene->uuid, 'room_uuid' => $living->uuid, 'group_uuid' => $group])
             ->assertJsonFragment(['uuid' => $this->fan->uuid, 'group_uuid' => null]);
 
-        // It takes a place among the devices and scenes
+        // It's moved among the devices and scenes, and what's in it on its own grid
         $this->actingAs($this->ann)
-            ->patchJson(route('homes.order', $this->flat), ['tiles' => [$this->fan->uuid, $group, $scene->uuid, $this->lamp->uuid]])
+            ->patchJson(route('homes.layout', $this->flat), ['tiles' => [
+                ['uuid' => $group, 'grid' => $living->uuid, 'x' => 0, 'y' => 0, 'w' => 4, 'h' => 2],
+                ['uuid' => $this->lamp->uuid, 'grid' => $group, 'x' => 0, 'y' => 0, 'w' => 1, 'h' => 1],
+            ]])
             ->assertOk();
 
-        $this->assertSame(1, $this->flat->groups()->first()->position);
-        $this->assertSame(3, $this->lamp->fresh()->position);
+        $this->assertSame(['grid' => $living->uuid, 'x' => 0, 'y' => 0, 'w' => 4, 'h' => 2], $this->flat->groups()->first()->place);
+        $this->assertSame(['grid' => $group, 'x' => 0, 'y' => 0, 'w' => 1, 'h' => 1], $this->lamp->fresh()->place);
 
         // What's in it changes: the scene leaves and stays in the room, the fan joins and moves in
         $this->actingAs($this->ann)

@@ -1,8 +1,8 @@
 <script setup>
-// A closed group as a tile among the devices on the dashboard, as big as a
-// device's: its name, how many of its devices are on, and what's in it.
-// Tapping it, or its arrow, opens it (`open`). Holding it still is a
-// `long-press`, which picks it up to move it, for those who arrange the home.
+// A group as a tile among the devices on the dashboard: its name, how many of
+// its devices are on, and what's in it. Tapping it opens its panel under it,
+// or closes it again (`open`). Holding it still is a `long-press`, which picks
+// it up to move it, for those who arrange the home.
 import { computed } from 'vue';
 import { useStore } from 'vuex';
 import { is_on } from '@/composables/use_devices';
@@ -17,6 +17,11 @@ const props = defineProps({
     items: {
         type: Array,
         required: true,
+    },
+    // Its panel is open under it
+    open: {
+        type: Boolean,
+        default: false,
     },
 });
 
@@ -63,14 +68,20 @@ const on_click = () => {
         v-on="press_handlers"
         @contextmenu.prevent
     >
-        <button type="button" class="group-tile__main" :aria-label="`Open ${group.name}`" @click="on_click">
+        <button
+            type="button"
+            class="group-tile__main"
+            :aria-label="`${open ? 'Close' : 'Open'} ${group.name}`"
+            :aria-expanded="open"
+            @click="on_click"
+        >
             <q-icon name="sym_r_folder" size="28px" class="group-tile__icon" />
             <span class="group-tile__text">
                 <span class="group-tile__name ellipsis">{{ group.name }}</span>
                 <span class="group-tile__caption ellipsis">{{ caption }}</span>
             </span>
             <span class="group-tile__open" aria-hidden="true">
-                <q-icon name="sym_r_expand_more" size="24px" />
+                <q-icon :name="open ? 'sym_r_expand_less' : 'sym_r_expand_more'" size="24px" />
             </span>
         </button>
     </div>
@@ -81,7 +92,7 @@ const on_click = () => {
 .group-tile {
     position: relative;
     display: flex;
-    min-height: 96px;
+    height: 100%;
     border-radius: 36px;
     background: var(--md-tile);
     color: var(--md-on-surface);
@@ -169,13 +180,16 @@ const on_click = () => {
     color: var(--md-on-surface);
 }
 
-/* Two to a row on phones: the icon and the arrow on top, the name under them */
 @media (max-width: 599.98px) {
     .group-tile {
-        min-height: 112px;
         border-radius: 28px;
     }
+}
 
+/* As much as fits its place on the grid, as a device's tile (DeviceTile.vue) */
+
+/* Narrow, or tall: the icon and the arrow on top, the name under them */
+@container tile (max-width: 279px) or (min-height: 160px) {
     .group-tile__main {
         position: relative;
         flex-direction: column;
@@ -204,6 +218,87 @@ const on_click = () => {
         right: 12px;
         width: 36px;
         height: 36px;
+    }
+}
+
+/* Three cells tall or more: all of it bigger. q-icon's size is set inline. */
+@container tile (min-height: 160px) {
+    .group-tile__main {
+        padding: 20px;
+    }
+
+    .group-tile__icon {
+        font-size: 36px !important;
+    }
+
+    .group-tile__name {
+        font-size: 18px;
+    }
+
+    .group-tile__caption {
+        font-size: 15px;
+    }
+
+    .group-tile__open {
+        top: 16px;
+        right: 16px;
+    }
+}
+
+/* A cell wide: the icon over the name, no room for the arrow */
+@container tile (max-width: 120px) {
+    .group-tile__main {
+        gap: 8px;
+        padding: 12px;
+    }
+
+    .group-tile__open {
+        display: none;
+    }
+}
+
+/* A cell tall: the icon beside the name, and the arrow at the end where it fits */
+@container tile (max-height: 64px) {
+    .group-tile__main {
+        flex-direction: row;
+        align-items: center;
+        justify-content: flex-start;
+        gap: 12px;
+        padding: 0 12px 0 16px;
+    }
+
+    .group-tile__icon {
+        font-size: 24px !important;
+    }
+
+    .group-tile__text {
+        flex: 1;
+    }
+
+    .group-tile__open {
+        position: relative;
+        top: auto;
+        right: auto;
+        width: 32px;
+        height: 32px;
+    }
+}
+
+@container tile (max-height: 64px) and (max-width: 219px) {
+    .group-tile__open {
+        display: none;
+    }
+}
+
+/* A cell alone: the icon */
+@container tile (max-height: 64px) and (max-width: 120px) {
+    .group-tile__main {
+        justify-content: center;
+        padding: 0;
+    }
+
+    .group-tile__text {
+        display: none;
     }
 }
 </style>

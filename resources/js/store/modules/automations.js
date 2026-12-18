@@ -60,11 +60,11 @@ export default {
             state.automations = state.automations.filter((automation) => automation.uuid !== uuid);
         },
 
-        // { uuid: position }, for the scenes dragged to new places
-        set_positions(state, positions) {
+        // { uuid: place }, for the scenes moved or resized on the dashboard (lib/tile_layout.js)
+        set_places(state, places) {
             for (const automation of state.automations) {
-                if (automation.uuid in positions) {
-                    automation.position = positions[automation.uuid];
+                if (automation.uuid in places) {
+                    automation.place = places[automation.uuid];
                 }
             }
         },

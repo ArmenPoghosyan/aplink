@@ -14,7 +14,7 @@ Route::middleware(['auth:api', CheckToken::using('app'), 'verified'])->name('api
 	Route::delete('/token', [AppTokenController::class, 'destroy'])->name('token.destroy');
 
 	Route::patch('/homes/{home}', [HomeController::class, 'update'])->name('homes.update');
-	Route::patch('/homes/{home}/order', [HomeController::class, 'order'])->name('homes.order');
+	Route::patch('/homes/{home}/layout', [HomeController::class, 'layout'])->name('homes.layout');
 	Route::resource('homes.rooms', RoomController::class)->only(['store', 'update', 'destroy'])->scoped();
 	Route::resource('homes.groups', TileGroupController::class)->only(['store', 'update', 'destroy'])->scoped();
 	Route::get('/homes/{home}/activity', [ActivityController::class, 'changes'])->name('homes.activity');

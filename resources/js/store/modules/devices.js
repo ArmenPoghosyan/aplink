@@ -1,11 +1,8 @@
-// Every device the user can see, in the order they're arranged in, with their
+// Every device the user can see, in the order the server sends them, with their
 // states. Controls respond at once: a change shows straight away, is sent in
 // the background, and is rolled back if the device can't be reached.
 import axios from 'axios';
 import { Notify } from 'quasar';
-
-// As the server sends them: by where they were dragged to, then the others by name
-const by_position = (a, b) => (a.position ?? Infinity) - (b.position ?? Infinity) || a.name.localeCompare(b.name);
 
 // Changes still on their way to the boards, by device uuid, so that a refresh
 // in the meantime doesn't undo them on screen
@@ -131,15 +128,13 @@ export default {
             }
         },
 
-        // { uuid: position }, for the devices dragged to new places
-        set_positions(state, positions) {
+        // { uuid: place }, for the devices moved or resized on the dashboard (lib/tile_layout.js)
+        set_places(state, places) {
             for (const device of state.devices) {
-                if (device.uuid in positions) {
-                    device.position = positions[device.uuid];
+                if (device.uuid in places) {
+                    device.place = places[device.uuid];
                 }
             }
-
-            state.devices.sort(by_position);
         },
 
         // The given devices move into the room, the home's others leave it. Those

@@ -37,11 +37,9 @@ export const use_groups = create((set, get) => ({
         set({ groups: [...get().groups.filter((existing) => existing.uuid !== group.uuid), group] });
     },
 
-    // { uuid: position }, for the groups dragged to new places
-    set_positions(positions) {
-        set({
-            groups: get().groups.map((group) => (group.uuid in positions ? { ...group, position: positions[group.uuid] } : group)),
-        });
+    // { uuid: place }, for the groups moved or resized on the dashboard (lib/tile_layout.js)
+    set_places(places) {
+        set({ groups: get().groups.map((group) => (group.uuid in places ? { ...group, place: places[group.uuid] } : group)) });
     },
 
     // Its room was deleted: it's in none, and so is what's in it

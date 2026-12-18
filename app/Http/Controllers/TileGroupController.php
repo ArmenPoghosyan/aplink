@@ -17,7 +17,8 @@ class TileGroupController extends Controller
 	/**
 	 * Make a group of the given devices and scenes
 	 *
-	 * It takes the first of their places on the dashboard, and they move into its room.
+	 * It takes the first of their places on the dashboard, and they move into its room: on
+	 * its room's grid, it takes the place of the first of them, the one the other was dropped on.
 	 *
 	 * @param SaveTileGroupRequest $request
 	 * @param Home $home
@@ -34,6 +35,7 @@ class TileGroupController extends Controller
 			$group = $home->groups()->create([
 				...$request->changes(),
 				'position'	=> collect([$position, $scene_position])->filter(fn($value) => $value !== null)->min(),
+				'place'		=> $this->first_place($home, $items[0], $request->validated('room_uuid')),
 			]);
 
 			$this->place_items($home, $group, $items);
@@ -94,6 +96,21 @@ class TileGroupController extends Controller
 		broadcast(new DataChanged($home->broadcast_channel()))->toOthers();
 
 		return success();
+	}
+
+	/**
+	 * Get the place of a device or scene, if it's on the grid of the given room, or of what's in no room
+	 *
+	 * @param Home $home
+	 * @param string $uuid
+	 * @param ?string $room_uuid
+	 * @return ?array
+	 */
+	private function first_place(Home $home, string $uuid, ?string $room_uuid): ?array
+	{
+		$place = Device::inHome($home)->where('uuid', $uuid)->value('place') ?? $home->scenes()->where('uuid', $uuid)->value('place');
+
+		return $place && $place['grid'] === $room_uuid ? $place : null;
 	}
 
 	/**

@@ -33,6 +33,9 @@ class AutomationResource extends JsonResource
 			//* The dashboard group a scene is shown in, in its room: null for none
 			'group_uuid'	=> $this->tile_group?->uuid,
 			'position'		=> $this->position,
+			//* Where it is on its room's grid, or its group's: {grid, x, y, w, h}, null until it's
+			//* moved or resized there, or moot once it's in another room or group
+			'place'			=> $this->place,
 			'name'			=> $this->name,
 			'is_enabled'	=> $this->is_enabled,
 			'blocks'		=> array_map($this->block(...), $this->blocks),

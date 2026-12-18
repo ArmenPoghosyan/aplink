@@ -29,6 +29,7 @@ class Device extends Model
 		'is_passive'	=> 'boolean',
 		'is_reportable'	=> 'boolean',
 		'modes'			=> 'array',
+		'place'			=> 'array',
 	];
 
 	protected $hidden = [

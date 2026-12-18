@@ -22,6 +22,7 @@ import {
     is_on,
     last_seen_text,
     mode_options,
+    shown_modes,
     slider_changes,
     status_text,
     tone_of,
@@ -70,7 +71,8 @@ const toggle = computed(() => find_control(props.device, abilities.value, 'toggl
 const sliders = computed(() => controls.value.filter((ability) => ability.control.type === 'slider'));
 const color = computed(() => find_control(props.device, abilities.value, 'color'));
 const color_value = computed(() => (color.value ? (props.device.state[color.value.field] ?? null) : null));
-const modes = computed(() => controls.value.filter((ability) => ability.control.type === 'mode'));
+// An effect's speed only while it runs one, right under it
+const modes = computed(() => shown_modes(props.device, controls.value.filter((ability) => ability.control.type === 'mode')));
 
 // The mode whose settings are all listed, in the mode view
 const browsed_field = ref(null);
@@ -414,7 +416,8 @@ use_back_button(
                             :active="active"
                             :disabled="!controllable"
                             :compact="modes.length > 0"
-                            :icon="sliders.length === 1 ? device_type.icon : ''"
+                            :icon="slider.control.icon ?? (sliders.length === 1 ? device_type.icon : '')"
+                            :unit="slider.control.unit ?? ''"
                             :label="slider.control.label"
                             @update:model-value="(value) => (preview[slider.field] = value)"
                             @change="(value) => commit_slider(slider, value)"

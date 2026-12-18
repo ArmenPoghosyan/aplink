@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\{Board, Device, Home, User};
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Broadcast;
+use Illuminate\Support\Once;
 use Illuminate\Support\Str;
 use Laravel\Passport\Passport;
 use Tests\TestCase;
@@ -106,6 +108,52 @@ class AppApiTest extends TestCase
         $this->app['auth']->forgetGuards();
 
         $this->withToken($token['access_token'])->getJson('/api/init')->assertUnauthorized();
+    }
+
+    public function test_a_client_made_with_a_random_id_gets_the_apps_id_back(): void
+    {
+        $client_id = config('services.mobile_app.client_id');
+
+        // As create_mobile_app_client made it on a server whose config was cached from before the pull
+        Passport::client()->whereKey($client_id)->update(['id' => (string) Str::orderedUuid()]);
+
+        $this->postJson('/oauth/device/code', ['client_id' => $client_id, 'scope' => 'app'])
+            ->assertUnauthorized()
+            ->assertJsonPath('error', 'invalid_client');
+
+        (include database_path('migrations/2026_12_20_130000_fix_mobile_app_client_id.php'))->up();
+
+        // Passport keeps the client it looked up for the rest of the request: the next request looks again
+        Once::flush();
+
+        $this->postJson('/oauth/device/code', ['client_id' => $client_id, 'scope' => 'app'])->assertOk();
+    }
+
+    public function test_the_app_listens_to_its_homes_with_its_token(): void
+    {
+        config([
+            'broadcasting.default' => 'reverb',
+            'broadcasting.connections.reverb.key' => 'key',
+            'broadcasting.connections.reverb.secret' => 'secret',
+            'broadcasting.connections.reverb.app_id' => '1',
+        ]);
+        // The channels were registered on the null broadcaster the tests run with
+        Broadcast::forgetDrivers();
+        require base_path('routes/channels.php');
+
+        $subscribe = fn(string $channel) => ['socket_id' => '1234.5678', 'channel_name' => $channel];
+
+        Passport::actingAs($this->ann, ['app']);
+
+        $this->getJson('/api/init')->assertJsonPath('broadcasting.key', 'key');
+
+        $this->postJson('/api/broadcasting/auth', $subscribe("private-users.{$this->ann->uuid}"))
+            ->assertOk()
+            ->assertJsonStructure(['auth']);
+
+        $this->postJson('/api/broadcasting/auth', $subscribe("private-homes.{$this->flat->uuid}"))
+            ->assertOk()
+            ->assertJsonStructure(['auth']);
     }
 
     public function test_the_api_needs_the_app_scope(): void

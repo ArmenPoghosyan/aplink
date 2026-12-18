@@ -36,6 +36,13 @@ export const use_app = create((set, get) => ({
                 return;
             }
 
+            // In a debug build, Metro's terminal and the phone show why: what the server answered, or where the app failed
+            if (__DEV__) {
+                const answer = error.response && `HTTP ${error.response.status} ${JSON.stringify(error.response.data)?.slice(0, 300)}`;
+
+                console.warn('[app] loading the homes failed:', answer ?? `${error.message}\n${error.stack}`);
+            }
+
             notify("Couldn't load your homes. Trying again…", 'negative');
             setTimeout(() => get().load(), RETRY_AFTER_MS);
         }

@@ -30,6 +30,9 @@ class TileGroupResource extends JsonResource
 			'name'		=> $this->name,
 			//* Its place among the home's devices and scenes: null until it's dragged
 			'position'	=> $this->position,
+			//* Where it is on its room's grid, or its group's: {grid, x, y, w, h}, null until it's
+			//* moved or resized there, or moot once it's in another room or group
+			'place'		=> $this->place,
 			//* Shown among devices and scenes, it tells itself apart
 			'is_group'	=> true,
 		];

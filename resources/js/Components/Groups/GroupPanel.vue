@@ -1,13 +1,12 @@
 <script setup>
-// An open group on the dashboard, as wide as the room: its name and what's in
-// it, which the page puts in the default slot. Its header switches its devices
-// on and off together, has its menu for those who arrange the home, and closes
-// it (`close`). Holding the header still is a `long-press`, which picks the
-// group up to move it.
+// An open group on the dashboard, as wide as the room's grid and under the
+// group's tile: its name and what's in it, which the page puts in the default
+// slot. Its header switches its devices on and off together, has its menu for
+// those who arrange the home, and closes it (`close`). The group itself is
+// moved by its tile.
 import { computed } from 'vue';
 import GroupMenu from '@/Components/Groups/GroupMenu.vue';
 import SwitchAll from '@/Components/Homes/SwitchAll.vue';
-import { use_long_press } from '@/composables/use_long_press';
 
 const props = defineProps({
     group: {
@@ -25,16 +24,14 @@ const props = defineProps({
     },
 });
 
-const emit = defineEmits(['close', 'edit', 'long-press']);
+const emit = defineEmits(['close', 'edit']);
 
 const devices = computed(() => props.items.filter((item) => !item.is_scene));
-
-const { press_handlers } = use_long_press((x, y) => emit('long-press', x, y));
 </script>
 
 <template>
     <div class="group-panel tone-violet">
-        <header class="group-panel__header" v-on="press_handlers" @contextmenu.prevent>
+        <header class="group-panel__header">
             <span class="group-panel__icon">
                 <q-icon name="sym_r_folder_open" size="22px" />
             </span>

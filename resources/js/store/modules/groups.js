@@ -53,11 +53,11 @@ export default {
             state.groups = state.groups.filter((group) => group.uuid !== uuid);
         },
 
-        // { uuid: position }, for the groups dragged to new places
-        set_positions(state, positions) {
+        // { uuid: place }, for the groups moved or resized on the dashboard (lib/tile_layout.js)
+        set_places(state, places) {
             for (const group of state.groups) {
-                if (group.uuid in positions) {
-                    group.position = positions[group.uuid];
+                if (group.uuid in places) {
+                    group.place = places[group.uuid];
                 }
             }
         },

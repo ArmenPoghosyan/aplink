@@ -13,6 +13,16 @@ import { use_app } from '@/store/app';
 import { use_auth } from '@/store/auth';
 import { dark_theme, light_theme } from '@/theme';
 
+// A device opens as a card over the dashboard, which stays in sight behind it:
+// the card draws its own header and slides itself in and out (DeviceCard.js)
+const device_card_options = {
+    presentation: 'transparentModal',
+    animation: 'none',
+    headerShown: false,
+    gestureEnabled: false,
+    contentStyle: { backgroundColor: 'transparent' },
+};
+
 export default function RootLayout() {
     const theme = useColorScheme() === 'dark' ? dark_theme : light_theme;
     const status = use_auth((state) => state.status);
@@ -50,7 +60,7 @@ export default function RootLayout() {
                         <Stack screenOptions={screen_options}>
                             <Stack.Protected guard={status === 'signed_in'}>
                                 <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-                                <Stack.Screen name="device/[uuid]" options={{ presentation: 'modal', title: '' }} />
+                                <Stack.Screen name="device/[uuid]" options={device_card_options} />
                                 <Stack.Screen name="group/[uuid]" options={{ presentation: 'modal', title: 'Group' }} />
                                 <Stack.Screen name="automation/[uuid]" options={{ title: 'Runs' }} />
                                 <Stack.Screen name="boards" options={{ title: 'Boards' }} />

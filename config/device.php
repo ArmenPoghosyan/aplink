@@ -73,6 +73,8 @@ return [
 				'type'	=> 'slider',
 				'label'	=> 'Brightness',
 				'unit'	=> '%',
+				//* At the bottom of the slider, as Google Home's
+				'icon'	=> 'sym_r_light_mode',
 			],
 
 			'providers'	=> [
@@ -125,9 +127,12 @@ return [
 
 			//* Picks one of its settings (config/modes.php)
 			'control'	=> [
-				'type'	=> 'mode',
-				'label'	=> 'Speed',
-				'icon'	=> 'sym_r_speed',
+				'type'		=> 'mode',
+				'label'		=> 'Speed',
+				'icon'		=> 'sym_r_speed',
+				//* The speed of the light's effect: shown under the Effect, and only while one runs,
+				//* as a solid light has no speed
+				'follows'	=> 'effect',
 			],
 
 			'providers'	=> [

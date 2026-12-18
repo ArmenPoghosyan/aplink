@@ -1,7 +1,10 @@
 <script setup>
-// Tall rounded slider, filled from the bottom. Tapping anywhere on it jumps to
-// that level and dragging follows the finger. `change` fires once on release.
-// Coloured by the --tone-* variables of the surrounding tone-* class.
+// Tall rounded slider, filled from the bottom, as Google Home's brightness: a
+// soft fill in the device's colour with its icon under it. While it's dragged,
+// a line marks the fill's edge and a bubble beside it shows the level.
+// Tapping anywhere on it jumps to that level and dragging follows the finger.
+// `change` fires once on release. Coloured by the --tone-* variables of the
+// surrounding tone-* class (a light's own colour, when it has one).
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 
 const props = defineProps({
@@ -34,6 +37,11 @@ const props = defineProps({
         type: String,
         default: '',
     },
+    // After the level in the bubble, e.g. "%"
+    unit: {
+        type: String,
+        default: '',
+    },
     // Shorter, to leave room for other controls under it
     compact: {
         type: Boolean,
@@ -59,8 +67,8 @@ watch(
 
 const percent = computed(() => ((value.value - props.min) / (props.max - props.min)) * 100);
 
-// The icon sits near the bottom, so it needs the dark colour once the fill covers it
-const icon_on_fill = computed(() => props.active && percent.value >= 16);
+// The bubble's middle on the fill's edge, kept beside the pill
+const bubble_bottom = computed(() => `clamp(0px, calc(${percent.value}% - 22px), calc(100% - 44px))`);
 
 const clamp = (number) => Math.min(props.max, Math.max(props.min, Math.round(number)));
 
@@ -139,7 +147,6 @@ onBeforeUnmount(() => clearTimeout(keyboard_timer));
 
 <template>
     <div
-        ref="track"
         class="pill-slider"
         :class="{
             'pill-slider--active': active,
@@ -147,44 +154,41 @@ onBeforeUnmount(() => clearTimeout(keyboard_timer));
             'pill-slider--disabled': disabled,
             'pill-slider--compact': compact,
         }"
-        role="slider"
-        :aria-label="label"
-        :aria-valuemin="min"
-        :aria-valuemax="max"
-        :aria-valuenow="value"
-        :aria-disabled="disabled"
-        :tabindex="disabled ? -1 : 0"
-        @pointerdown="on_pointerdown"
-        @pointermove="on_pointermove"
-        @pointerup="on_pointerup"
-        @pointercancel="on_pointerup"
-        @keydown="on_keydown"
     >
-        <div class="pill-slider__fill" :style="{ height: `${percent}%` }" />
-        <q-icon
-            v-if="icon"
-            :name="icon"
-            size="28px"
-            class="pill-slider__icon"
-            :class="{ 'pill-slider__icon--on-fill': icon_on_fill }"
-        />
+        <div
+            ref="track"
+            class="pill-slider__track"
+            role="slider"
+            :aria-label="label"
+            :aria-valuemin="min"
+            :aria-valuemax="max"
+            :aria-valuenow="value"
+            :aria-disabled="disabled"
+            :tabindex="disabled ? -1 : 0"
+            @pointerdown="on_pointerdown"
+            @pointermove="on_pointermove"
+            @pointerup="on_pointerup"
+            @pointercancel="on_pointerup"
+            @keydown="on_keydown"
+        >
+            <div class="pill-slider__fill" :style="{ height: `${percent}%` }" />
+            <q-icon v-if="icon" :name="icon" size="28px" class="pill-slider__icon" />
+        </div>
+
+        <!-- Beside the pill, outside it, while it's dragged -->
+        <div class="pill-slider__bubble" :style="{ bottom: bubble_bottom }" aria-hidden="true">{{ value }}{{ unit }}</div>
     </div>
 </template>
 
 <style scoped>
+/* The pill's size, with the bubble hanging outside it on the left */
 .pill-slider {
     position: relative;
     width: 128px;
     height: min(44vh, 340px);
     min-height: 220px;
-    border-radius: 40px;
-    overflow: hidden;
-    background: var(--md-surface-container-highest);
-    cursor: pointer;
     user-select: none;
-    touch-action: none;
     -webkit-tap-highlight-color: transparent;
-    transition: box-shadow 0.3s ease;
 }
 
 .pill-slider--compact {
@@ -192,34 +196,67 @@ onBeforeUnmount(() => clearTimeout(keyboard_timer));
     min-height: 180px;
 }
 
-.pill-slider--active {
-    box-shadow: 0 24px 60px -24px var(--tone-solid);
+/* Neutral while the device is off; on, a hint of its colour */
+.pill-slider__track {
+    position: absolute;
+    inset: 0;
+    border: 1px solid var(--md-outline-variant);
+    border-radius: 40px;
+    overflow: hidden;
+    background: var(--md-surface-container-highest);
+    cursor: pointer;
+    touch-action: none;
+    transition: background-color 0.25s ease;
 }
 
-.pill-slider:focus-visible {
+.pill-slider--active .pill-slider__track {
+    background: color-mix(in srgb, var(--tone-container) 30%, var(--md-surface-container-high));
+}
+
+.pill-slider__track:focus-visible {
     outline: 3px solid var(--md-primary);
     outline-offset: 4px;
 }
 
-/* Neutral while the device is off, its colour once it's on */
+/* Neutral while the device is off, its soft colour once it's on */
 .pill-slider__fill {
     position: absolute;
     inset: auto 0 0 0;
     background: color-mix(in srgb, var(--md-on-surface) 14%, transparent);
-    transition: height 0.2s cubic-bezier(0.2, 0, 0, 1);
+    transition:
+        height 0.2s cubic-bezier(0.2, 0, 0, 1),
+        background-color 0.25s ease;
 }
 
 .pill-slider--active .pill-slider__fill {
-    background: linear-gradient(to top, var(--tone-solid), color-mix(in srgb, var(--tone-solid) 62%, #ffffff));
+    background: var(--tone-container);
+}
+
+/* The fill's edge, while it's dragged */
+.pill-slider__fill::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 3px;
+    background: var(--tone-solid);
+    opacity: 0;
+    transition: opacity 0.12s ease;
 }
 
 .pill-slider--dragging .pill-slider__fill {
-    transition: none;
+    transition: background-color 0.25s ease;
+}
+
+.pill-slider--dragging .pill-slider__fill::before {
+    opacity: 1;
 }
 
 .pill-slider--disabled {
-    cursor: not-allowed;
     opacity: 0.5;
+}
+
+.pill-slider--disabled .pill-slider__track {
+    cursor: not-allowed;
 }
 
 .pill-slider__icon {
@@ -229,9 +266,35 @@ onBeforeUnmount(() => clearTimeout(keyboard_timer));
     transform: translateX(-50%);
     color: var(--md-on-surface-variant);
     pointer-events: none;
+    transition: color 0.25s ease;
 }
 
-.pill-slider__icon--on-fill {
-    color: var(--tone-on-solid);
+.pill-slider--active .pill-slider__icon {
+    color: var(--tone-solid);
+}
+
+/* The level, left of the pill with its middle on the fill's edge */
+.pill-slider__bubble {
+    position: absolute;
+    right: calc(100% + 12px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 64px;
+    height: 44px;
+    padding: 0 16px;
+    border-radius: 22px;
+    background: var(--md-inverse-surface);
+    color: var(--md-inverse-on-surface);
+    font-size: 16px;
+    font-weight: 500;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+}
+
+.pill-slider--dragging .pill-slider__bubble {
+    opacity: 1;
 }
 </style>

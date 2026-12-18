@@ -94,6 +94,7 @@ class Automation extends Model
 		'viewport'		=> 'array',
 		'snap'			=> 'boolean',
 		'saved_states'	=> 'array',
+		'place'			=> 'array',
 	];
 
 	//* A new automation is on, with an empty board whose blocks snap to the grid

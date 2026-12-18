@@ -2,6 +2,7 @@
 import { useMemo } from 'react';
 import { create } from 'zustand';
 import { api } from '@/api';
+import { layout_tiles } from '@/lib/tile_layout';
 import { notify } from '@/store/notices';
 import { use_automations } from '@/store/automations';
 import { use_devices } from '@/store/devices';
@@ -70,19 +71,21 @@ export const use_homes = create((set, get) => ({
         use_groups.getState().leave_room(room.uuid);
     },
 
-    // The home's devices, scenes and groups, mixed, in the order the dashboard
-    // shows them now, what's in a group right after it. Saved for everyone in the home.
-    async order(home_uuid, uuids) {
-        const positions = Object.fromEntries(uuids.map((uuid, position) => [uuid, position]));
+    // The places of a grid's tiles, as the dashboard shows them now: a room's
+    // devices, scenes and groups, or what's in a group. `grid` is the room's or
+    // group's uuid, null for what's in no room, and `layout` { uuid: { x, y, w, h } }
+    // (lib/tile_layout.js). Saved for everyone in the home.
+    async layout(home_uuid, grid, layout) {
+        const places = Object.fromEntries(Object.entries(layout).map(([uuid, place]) => [uuid, { grid, ...place }]));
 
-        use_devices.getState().set_positions(positions);
-        use_automations.getState().set_positions(positions);
-        use_groups.getState().set_positions(positions);
+        use_devices.getState().set_places(places);
+        use_automations.getState().set_places(places);
+        use_groups.getState().set_places(places);
 
         try {
-            await api.patch(`homes/${home_uuid}/order`, { tiles: uuids });
+            await api.patch(`homes/${home_uuid}/layout`, { tiles: layout_tiles(layout, grid) });
         } catch {
-            notify("Couldn't save the new order.", 'negative');
+            notify("Couldn't save where the tiles are.", 'negative');
         }
     },
 }));

@@ -3,7 +3,9 @@
 // of each of the user's homes, as the website follows them
 // (resources/js/store/live.js). The app store decides what to follow.
 import Echo from 'laravel-echo';
-import Pusher from 'pusher-js';
+// pusher-js's React Native build hands the class over by name, { Pusher }, where
+// the website's browser build makes it the default
+import { Pusher } from 'pusher-js';
 import { api } from '@/api';
 
 let echo = null;
@@ -50,6 +52,14 @@ export function connect({ key, host, port, scheme }, on_reconnect) {
         return config;
     });
 
+    // In a debug build, Metro's terminal shows where the connection is and why it failed
+    if (__DEV__) {
+        const connection = echo.connector.pusher.connection;
+
+        connection.bind('state_change', ({ previous, current }) => console.log(`[live] ${previous} → ${current} (wss://${host}:${port})`));
+        connection.bind('error', (error) => console.warn('[live] connection error', JSON.stringify(error?.error ?? error)));
+    }
+
     let connected_before = false;
 
     echo.connector.pusher.connection.bind('connected', () => {
@@ -81,6 +91,11 @@ export function follow(channel_names, handlers) {
         }
 
         const channel = echo.private(name);
+
+        // The server refused the channel, e.g. /api/broadcasting/auth failed
+        if (__DEV__) {
+            channel.error((error) => console.warn(`[live] couldn't listen on ${name}`, JSON.stringify(error)));
+        }
 
         for (const [event, handler] of Object.entries(handlers)) {
             channel.listen(`.${event}`, handler);

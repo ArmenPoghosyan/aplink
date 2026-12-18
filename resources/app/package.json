@@ -12,6 +12,7 @@
     "expo-linking": "~58.0.17",
     "expo-router": "~58.1.1",
     "expo-secure-store": "~58.0.4",
+    "expo-splash-screen": "~58.0.15",
     "expo-status-bar": "~58.0.6",
     "expo-web-browser": "~58.1.0",
     "laravel-echo": "^2.6.3",
@@ -30,8 +31,10 @@
   },
   "scripts": {
     "start": "expo start",
-    "android": "expo start --android",
-    "ios": "expo start --ios",
+    "android": "expo run:android",
+    "build:apk": "expo prebuild --platform android --no-install && cd android && .\\gradlew assembleRelease && cd .. && node scripts/move_builds.mjs",
+    "build:release": "expo prebuild --platform android --no-install && cd android && .\\gradlew assembleRelease bundleRelease && cd .. && node scripts/move_builds.mjs",
+    "ios": "expo run:ios",
     "lint": "expo lint"
   },
   "private": true

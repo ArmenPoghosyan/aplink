@@ -39,6 +39,9 @@ class DeviceResource extends JsonResource
 			'group_uuid'	=> $this->tile_group?->uuid,
 			//* Its place among the home's devices and scenes: null until it's dragged
 			'position'		=> $this->position,
+			//* Where it is on its room's grid, or its group's: {grid, x, y, w, h}, null until it's
+			//* moved or resized there, or moot once it's in another room or group
+			'place'			=> $this->place,
 			'is_passive'	=> $this->is_passive,
 			//* No channel until the board has announced itself with /iam, and mqtt:listen
 			//* follows its connection from then on

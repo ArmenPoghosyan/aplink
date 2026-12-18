@@ -24,6 +24,29 @@ export function find_control(device, abilities, type) {
     return device_controls(device, abilities).find((ability) => ability.control.type === type) ?? null;
 }
 
+// The modes as they're shown: one that follows another (an effect's speed)
+// right after it, and only while that one runs something (a solid light has no
+// speed). A follower whose leader the device doesn't have is shown as usual.
+export function shown_modes(device, modes) {
+    const is_leader = (mode) => modes.some((other) => other.control.follows === mode.field);
+    const has_leader = (mode) => modes.some((other) => other.field === mode.control.follows);
+
+    // The leader is set to something other than its plain setting
+    const leader_runs = (leader) => {
+        const value = device.state[leader.field];
+
+        return value !== undefined && value !== null && Number(value) !== leader.control.plain;
+    };
+
+    return modes
+        .filter((mode) => !has_leader(mode))
+        .flatMap((mode) =>
+            is_leader(mode) && leader_runs(mode)
+                ? [mode, ...modes.filter((other) => other.control.follows === mode.field)]
+                : [mode],
+        );
+}
+
 export function can_control(device) {
     return device.is_online && !device.is_passive;
 }

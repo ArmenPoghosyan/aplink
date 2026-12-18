@@ -21,6 +21,11 @@ class TileGroup extends Model
 		'room_id',
 		'name',
 		'position',
+		'place',
+	];
+
+	protected $casts = [
+		'place'	=> 'array',
 	];
 
 	/**

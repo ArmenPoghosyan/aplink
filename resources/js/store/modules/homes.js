@@ -1,6 +1,7 @@
 // The user's homes with their rooms, and the home on show
 import axios from 'axios';
 import { Notify } from 'quasar';
+import { layout_tiles } from '@/lib/tile_layout';
 
 const by_name = (a, b) => a.name.localeCompare(b.name);
 
@@ -128,19 +129,21 @@ export default {
             commit('groups/leave_room', room.uuid, { root: true });
         },
 
-        // The home's devices, scenes and groups, mixed, in the order the dashboard
-        // shows them now, what's in a group right after it. Saved for everyone in the home.
-        async order({ commit }, { home_uuid, uuids }) {
-            const positions = Object.fromEntries(uuids.map((uuid, position) => [uuid, position]));
+        // The places of a grid's tiles, as the dashboard shows them now: a room's
+        // devices, scenes and groups, or what's in a group. `grid` is the room's or
+        // group's uuid, null for what's in no room, and `layout` { uuid: { x, y, w, h } }
+        // (lib/tile_layout.js). Saved for everyone in the home.
+        async layout({ commit }, { home_uuid, grid, layout }) {
+            const places = Object.fromEntries(Object.entries(layout).map(([uuid, place]) => [uuid, { grid, ...place }]));
 
-            commit('devices/set_positions', positions, { root: true });
-            commit('automations/set_positions', positions, { root: true });
-            commit('groups/set_positions', positions, { root: true });
+            commit('devices/set_places', places, { root: true });
+            commit('automations/set_places', places, { root: true });
+            commit('groups/set_places', places, { root: true });
 
             try {
-                await axios.patch(route('homes.order', home_uuid), { tiles: uuids });
+                await axios.patch(route('homes.layout', home_uuid), { tiles: layout_tiles(layout, grid) });
             } catch {
-                Notify.create({ type: 'negative', message: "Couldn't save the new order." });
+                Notify.create({ type: 'negative', message: "Couldn't save where the tiles are." });
             }
         },
     },

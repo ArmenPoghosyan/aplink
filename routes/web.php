@@ -33,7 +33,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
 		Route::resource('homes', HomeController::class)->only(['show', 'edit', 'update']);
 		Route::resource('homes.rooms', RoomController::class)->only(['store', 'update', 'destroy'])->scoped();
 		Route::resource('homes.groups', TileGroupController::class)->only(['store', 'update', 'destroy'])->scoped();
-		Route::patch('/homes/{home}/order', [HomeController::class, 'order'])->name('homes.order');
+		Route::patch('/homes/{home}/layout', [HomeController::class, 'layout'])->name('homes.layout');
 
 		//* Before /devices/{device:uuid}, which would take "state" for a uuid
 		Route::patch('/devices/state', [DeviceController::class, 'states'])->name('devices.states');

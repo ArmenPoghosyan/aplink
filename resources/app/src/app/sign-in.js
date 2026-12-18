@@ -5,7 +5,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
-import { ActivityIndicator, Button, Text, useTheme } from 'react-native-paper';
+import { ActivityIndicator, Text, useTheme } from 'react-native-paper';
+import Logo from '@/components/Logo';
+import { Button } from '@/components/touchables';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { request_code, wait_for_approval } from '@/store/auth';
 
@@ -54,9 +56,7 @@ export default function SignIn() {
     return (
         <SafeAreaView style={[styles.screen, { backgroundColor: theme.colors.background }]}>
             <View style={styles.content}>
-                <Text variant="displaySmall" style={[styles.brand, { color: theme.colors.primary }]}>
-                    aplink
-                </Text>
+                <Logo height={48} style={styles.brand} />
 
                 {code ? (
                     <>
@@ -121,8 +121,7 @@ const styles = StyleSheet.create({
         padding: 32,
     },
     brand: {
-        textAlign: 'center',
-        fontWeight: '700',
+        alignSelf: 'center',
         marginBottom: 12,
     },
     centered: {

@@ -290,7 +290,7 @@ const on_main_click = () => {
     position: relative;
     display: flex;
     align-items: center;
-    min-height: 96px;
+    height: 100%;
     border-radius: 36px;
     background: var(--md-tile);
     color: var(--md-on-surface);
@@ -449,12 +449,19 @@ const on_main_click = () => {
     outline-offset: 2px;
 }
 
-/* Two to a row on phones: the icon and the arrow on top, the name under them */
 @media (max-width: 599.98px) {
     .device-tile {
-        align-items: stretch;
-        min-height: 112px;
         border-radius: 28px;
+    }
+}
+
+/* As much as fits its place on the grid (Homes/TileGrid.vue), as the app's
+   TileFrame.js: wide, the icon, the name and the arrow in a row */
+
+/* Narrow, or tall: the icon and the arrow on top, the name under them */
+@container tile (max-width: 279px) or (min-height: 160px) {
+    .device-tile {
+        align-items: stretch;
     }
 
     .device-tile__main {
@@ -484,6 +491,88 @@ const on_main_click = () => {
         width: 36px;
         height: 36px;
         margin: 0;
+    }
+}
+
+/* Three cells tall or more: all of it bigger. q-icon's size is set inline. */
+@container tile (min-height: 160px) {
+    .device-tile__main {
+        padding: 20px;
+    }
+
+    .device-tile__icon {
+        font-size: 36px !important;
+    }
+
+    .device-tile__name {
+        font-size: 18px;
+    }
+
+    .device-tile__status {
+        font-size: 15px;
+    }
+
+    .device-tile__more {
+        top: 16px;
+        right: 16px;
+    }
+}
+
+/* A cell wide: the icon over the name, no room for the arrow */
+@container tile (max-width: 120px) {
+    .device-tile__main {
+        gap: 8px;
+        padding: 12px;
+    }
+
+    .device-tile__more {
+        display: none;
+    }
+}
+
+/* A cell tall: the icon beside the name, and the arrow at the end where it fits */
+@container tile (max-height: 64px) {
+    .device-tile {
+        align-items: center;
+    }
+
+    .device-tile__main {
+        flex-direction: row;
+        align-items: center;
+        justify-content: flex-start;
+        gap: 12px;
+        padding: 0 12px 0 16px;
+    }
+
+    .device-tile__icon {
+        font-size: 24px !important;
+    }
+
+    .device-tile__more {
+        position: relative;
+        top: auto;
+        right: auto;
+        width: 32px;
+        height: 32px;
+        margin-right: 12px;
+    }
+}
+
+@container tile (max-height: 64px) and (max-width: 219px) {
+    .device-tile__more {
+        display: none;
+    }
+}
+
+/* A cell alone: the icon */
+@container tile (max-height: 64px) and (max-width: 120px) {
+    .device-tile__main {
+        justify-content: center;
+        padding: 0;
+    }
+
+    .device-tile__text {
+        display: none;
     }
 }
 </style>

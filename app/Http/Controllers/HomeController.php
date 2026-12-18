@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Events\DataChanged;
-use App\Http\Requests\{OrderTilesRequest, SaveHomeRequest};
+use App\Http\Requests\{LayoutTilesRequest, SaveHomeRequest};
 use App\Http\Resources\HomeResource;
 use App\Models\{Automation, Device, Home, User};
 use Illuminate\Http\{JsonResponse, RedirectResponse, Request};
@@ -131,28 +131,28 @@ class HomeController extends Controller
 	}
 
 	/**
-	 * Show the home's devices, scenes and groups in the given order, the same for everyone in it
+	 * Put a room's devices, scenes and groups, or what's in a group, in their places on its
+	 * grid, the same for everyone in the home
 	 *
-	 * What's in a group takes places too: its order inside the group.
-	 *
-	 * @param OrderTilesRequest $request
+	 * @param LayoutTilesRequest $request
 	 * @param Home $home
 	 * @return JsonResponse
 	 */
-	public function order(OrderTilesRequest $request, Home $home): JsonResponse
+	public function layout(LayoutTilesRequest $request, Home $home): JsonResponse
 	{
 		$scene_uuids = $home->scenes()->pluck('uuid')->flip();
 		$group_uuids = $home->groups()->pluck('uuid')->flip();
 
 		DB::transaction(function () use ($request, $home, $scene_uuids, $group_uuids) {
-			foreach ($request->validated('tiles') as $position => $uuid) {
+			foreach ($request->places() as $uuid => $place) {
 				$tiles = match (true) {
 					$scene_uuids->has($uuid)	=> $home->scenes(),
 					$group_uuids->has($uuid)	=> $home->groups(),
 					default						=> Device::inHome($home),
 				};
 
-				$tiles->where('uuid', $uuid)->update(['position' => $position]);
+				//* A mass update leaves the json to be made here
+				$tiles->where('uuid', $uuid)->update(['place' => json_encode($place)]);
 			}
 		});
 
